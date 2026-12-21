@@ -10,5 +10,4 @@
 # Keeps Cloudflare from adding its analytics script to the page.
 /
   Cache-Control: public, max-age=0, must-revalidate, no-transform
-/assets/*
-  Cache-Control: public, max-age=3600
+# No long caching for /assets/*: during a deploy some servers briefly answer 404, and browsers would keep that.

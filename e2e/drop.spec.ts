@@ -188,7 +188,7 @@ test('the server refuses other sites and nonsense', async ({ request, baseURL })
 test('fits a small phone', async ({ browser }) => {
   const page = await (await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true })).newPage();
   await page.goto('/');
-  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= 320);
   expect(await fits()).toBe(true);
   await create(page);
   await expect(page.locator('.code')).toBeVisible();
