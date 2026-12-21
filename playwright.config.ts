@@ -6,9 +6,10 @@ const baseURL = process.env['BASE_URL'] ?? `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: 'e2e',
-  timeout: 40_000,
+  timeout: process.env['CI'] ? 90_000 : 40_000,
   fullyParallel: true,
-  workers: 4,
+  // The machines on GitHub are small, and some tests have eight pages open.
+  workers: process.env['CI'] ? 2 : 4,
   retries: process.env['CI'] ? 1 : 0,
   reporter: 'line',
   use: { baseURL, acceptDownloads: true, trace: 'retain-on-failure' },

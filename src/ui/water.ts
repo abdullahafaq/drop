@@ -26,6 +26,10 @@ export interface WaterOptions {
 const LIFE = 5.5;
 const MOST = 14;
 const WAVE = 15;
+/** Thirty frames a second is plenty for pixels this size. */
+const GAP = 30;
+/** The water may take up to one part in this many of the page's time. Files matter more. */
+const SHARE = 10;
 
 export class Water {
   #rings: Ring[] = [];
@@ -33,6 +37,8 @@ export class Water {
   #last = 0;
   #next = 0;
   #frame = 0;
+  /** How long drawing takes lately, in milliseconds. */
+  #cost = 0;
   #seen = false;
   #w = 0;
   #h = 0;
@@ -100,9 +106,8 @@ export class Water {
     this.#last = performance.now();
     const step = (now: number) => {
       this.#frame = requestAnimationFrame(step);
-      // Thirty frames a second is plenty for pixels this size.
-      if (now - this.#last < 30) return;
-      this.#time += Math.min(0.1, (now - this.#last) / 1000);
+      if (now - this.#last < Math.max(GAP, this.#cost * SHARE)) return;
+      this.#time += Math.min(0.25, (now - this.#last) / 1000);
       this.#last = now;
       if (this.#time >= this.#next) {
         this.#next = this.#time + this.#o.every * (0.75 + Math.random() * 0.5);
@@ -110,7 +115,9 @@ export class Water {
         this.#add(x * this.#w, y * this.#h, 0.75 + Math.random() * 0.35);
       }
       this.#rings = this.#rings.filter((r) => this.#time - r.born < LIFE);
+      const before = performance.now();
       this.#paint();
+      this.#cost += (performance.now() - before - this.#cost) * 0.2;
     };
     this.#frame = requestAnimationFrame(step);
   }
