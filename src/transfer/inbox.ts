@@ -35,7 +35,8 @@ export class Inbox {
   }
 
   get busy(): boolean { return this.#active.size > 0 || this.#queue.length > 0; }
-  get paused(): boolean { return this.#held.size > 0; }
+  /** Includes files that were still queued, which hold nothing yet. */
+  get paused(): boolean { return [...this.#files.values()].some((f) => f.state === 'paused'); }
 
   /** Bytes of everything that's here or on its way, and how much of that still has to arrive. */
   get space(): { held: number; owed: number } {

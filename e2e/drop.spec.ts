@@ -330,6 +330,8 @@ test('the tab says when it\'s done, even while nobody is looking at it', async (
     // What a background tab is like.
     Object.defineProperty(document, 'hidden', { get: () => true });
     globalThis.requestAnimationFrame = () => 0;
+    // And one where sound isn't allowed at all.
+    Object.assign(globalThis, { AudioContext: undefined });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await host.locator('#files').setInputFiles(file('a.bin', randomBytes(3_000_000)));

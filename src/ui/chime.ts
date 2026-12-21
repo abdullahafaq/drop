@@ -1,5 +1,8 @@
 /** Two soft drops, made here rather than loaded, for people who are in another tab. */
 export function chime(): void {
+  try { play(); } catch { /* no sound here, and nothing depends on it */ }
+}
+function play() {
   const audio = new AudioContext();
   for (const [at, pitch] of [[0, 620], [0.14, 930]] as const) {
     const start = audio.currentTime + 0.05 + at;
