@@ -21,15 +21,21 @@ export interface WaterOptions {
   where?: () => [x: number, y: number];
   /** How fast rings travel, in dots per second. */
   speed?: number;
+  /** How strongly dots show at a height in CSS pixels, from 0 to 1. */
+  fade?: (y: number, height: number) => number;
 }
 
 const LIFE = 5.5;
-const MOST = 14;
+const MOST = 8;
 const WAVE = 15;
 /** Thirty frames a second is plenty for pixels this size. */
 const GAP = 30;
 /** The water may take up to one part in this many of the page's time. Files matter more. */
 const SHARE = 10;
+/** But it never waits longer than this between frames, because slower than that looks broken. */
+const LONGEST_GAP = 65;
+/** Steps per dot when a ring's shape is worked out ahead. */
+const FINE = 4;
 
 export class Water {
   #rings: Ring[] = [];
@@ -43,8 +49,15 @@ export class Water {
   #w = 0;
   #h = 0;
   #image: ImageData | null = null;
+  #pixels = new Uint32Array();
   #height = new Float32Array();
-  #colours: [number, number, number][] = [];
+  /** The swell's sine and cosine for each column, and how strongly each row shows. */
+  #sin = new Float32Array();
+  #cos = new Float32Array();
+  #rows = new Uint8Array();
+  readonly #profile = new Float32Array(Math.ceil(WAVE * 4.5 * FINE) + 2);
+  /** Usual and crest, each as one number the way a pixel is stored, without its opacity. */
+  #colours: [low: number, high: number] = [0, 0];
   readonly #still = matchMedia('(prefers-reduced-motion: reduce)');
   readonly #canvas: HTMLCanvasElement;
   readonly #context: CanvasRenderingContext2D | null;
@@ -52,8 +65,8 @@ export class Water {
 
   constructor(canvas: HTMLCanvasElement, options: WaterOptions = {}) {
     this.#canvas = canvas;
-    this.#context = canvas.getContext('2d');
-    this.#o = { dot: 4, every: 2.4, speed: 40, where: () => [Math.random(), Math.random()], ...options };
+    this.#context = canvas.getContext('2d', { willReadFrequently: true }); // kept in memory: every frame is written there anyway
+    this.#o = { dot: 4, every: 2.4, speed: 40, fade: () => 1, where: () => [Math.random(), Math.random()], ...options };
     new ResizeObserver(() => this.#resize()).observe(canvas);
     new IntersectionObserver(([entry]) => { this.#seen = entry?.isIntersecting ?? false; this.#run(); }).observe(canvas);
     document.addEventListener('visibilitychange', () => this.#run());
@@ -79,12 +92,13 @@ export class Water {
     if (!read) return;
     const style = getComputedStyle(this.#canvas);
     // Drawing a colour is the one way to turn any CSS colour into numbers.
-    this.#colours = [style.color, style.outlineColor].map((colour) => {
+    const number = (colour: string) => {
       read.fillStyle = colour;
       read.fillRect(0, 0, 1, 1);
       const [r = 0, g = 0, b = 0] = read.getImageData(0, 0, 1, 1).data;
-      return [r, g, b];
-    });
+      return r | (g << 8) | (b << 16);
+    };
+    this.#colours = [number(style.color), number(style.outlineColor)];
     this.#paint();
   }
   #resize() {
@@ -95,7 +109,11 @@ export class Water {
     this.#canvas.width = this.#w;
     this.#canvas.height = this.#h;
     this.#image = this.#context.createImageData(this.#w, this.#h);
+    this.#pixels = new Uint32Array(this.#image.data.buffer);
     this.#height = new Float32Array(this.#w * this.#h);
+    this.#sin = Float32Array.from({ length: this.#w }, (_, x) => Math.sin(x * 0.043));
+    this.#cos = Float32Array.from({ length: this.#w }, (_, x) => Math.cos(x * 0.043));
+    this.#rows = Uint8Array.from({ length: this.#h }, (_, y) => Math.round(255 * this.#o.fade((y + 0.5) * dot, this.#canvas.clientHeight)));
     this.#paint();
   }
 
@@ -106,7 +124,7 @@ export class Water {
     this.#last = performance.now();
     const step = (now: number) => {
       this.#frame = requestAnimationFrame(step);
-      if (now - this.#last < Math.max(GAP, this.#cost * SHARE)) return;
+      if (now - this.#last < Math.min(LONGEST_GAP, Math.max(GAP, this.#cost * SHARE))) return;
       this.#time += Math.min(0.25, (now - this.#last) / 1000);
       this.#last = now;
       if (this.#time >= this.#next) {
@@ -128,45 +146,67 @@ export class Water {
     this.#paint();
   }
 
+  // This runs up to thirty times a second on every kind of computer, so whatever can be worked out once per
+  // column, row or ring is, and each dot costs a few multiplications.
   #paint() {
-    const [low, high] = this.#colours;
-    if (!this.#image || !this.#context || !low || !high) return;
-    const { data } = this.#image;
+    if (!this.#image || !this.#context) return;
     const [w, h, t] = [this.#w, this.#h, this.#time];
     const height = this.#height;
+    const [sin, cos] = [this.#sin, this.#cos];
     // A slow swell, so the water is never quite flat.
     for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) height[y * w + x] = 0.045 + 0.05 * Math.sin(x * 0.043 + t * 0.35 + Math.sin(y * 0.037 - t * 0.22) * 1.7) * Math.sin(y * 0.051 - t * 0.27);
+      const shift = t * 0.35 + Math.sin(y * 0.037 - t * 0.22) * 1.7;
+      const swell = 0.05 * Math.sin(y * 0.051 - t * 0.27);
+      const [a, b] = [swell * Math.cos(shift), swell * Math.sin(shift)];
+      for (let x = 0, i = y * w; x < w; x++, i++) height[i] = 0.045 + sin[x]! * a + cos[x]! * b;
     }
-    for (const ring of this.#rings) {
-      const age = t - ring.born;
-      const reach = age * this.#o.speed;
-      const fade = ring.power * (1 - age / LIFE) ** 1.3;
-      const inner = Math.max(0, reach - WAVE * 4);
-      const outer = reach + WAVE * 0.5;
-      const [top, bottom] = [Math.max(0, Math.floor(ring.y - outer)), Math.min(h, Math.ceil(ring.y + outer))];
-      for (let y = top; y < bottom; y++) {
-        const dy = y - ring.y;
-        const half = Math.sqrt(Math.max(0, outer * outer - dy * dy));
-        for (let x = Math.max(0, Math.floor(ring.x - half)); x < Math.min(w, Math.ceil(ring.x + half)); x++) {
-          const d = Math.hypot(x - ring.x, dy);
-          if (d < inner || d > outer) continue;
-          // Strongest at the front and weaker behind it, like real rings.
-          const behind = (outer - d) / (outer - inner);
-          height[y * w + x]! += fade * (1 - behind) ** 1.25 * Math.min(1, behind * 9) * Math.max(0, 0.18 + 0.82 * Math.cos(((d - reach) / WAVE) * Math.PI * 2));
-        }
-      }
-    }
+    for (const ring of this.#rings) this.#ring(ring);
+
+    const pixels = this.#pixels;
+    const [low, high] = this.#colours;
     for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x;
+      const opacity = this.#rows[y]! << 24;
+      const row = (y & 7) * 8;
+      for (let x = 0, i = y * w; x < w; x++, i++) {
         const v = height[i]!;
-        const on = v > BAYER[(y & 7) * 8 + (x & 7)]!;
-        const colour = v > 0.62 ? high : low;
-        data[i * 4] = colour[0]; data[i * 4 + 1] = colour[1]; data[i * 4 + 2] = colour[2];
-        data[i * 4 + 3] = on ? 255 : 0;
+        pixels[i] = v > BAYER[row + (x & 7)]! ? opacity | (v > 0.62 ? high : low) : 0;
       }
     }
     this.#context.putImageData(this.#image, 0, 0);
+  }
+
+  #ring(ring: Ring) {
+    const [w, h] = [this.#w, this.#h];
+    const height = this.#height;
+    const age = this.#time - ring.born;
+    const reach = age * this.#o.speed;
+    const fade = ring.power * (1 - age / LIFE) ** 1.3;
+    const inner = Math.max(0, reach - WAVE * 4);
+    const outer = reach + WAVE * 0.5;
+    // How high the water stands depends only on how far out it is.
+    const profile = this.#profile;
+    const steps = Math.ceil((outer - inner) * FINE);
+    for (let i = 0; i <= steps; i++) {
+      const d = Math.min(outer, inner + i / FINE);
+      // Strongest at the front and weaker behind it, like real rings.
+      const behind = (outer - d) / (outer - inner);
+      profile[i] = fade * (1 - behind) ** 1.25 * Math.min(1, behind * 9) * Math.max(0, 0.18 + 0.82 * Math.cos(((d - reach) / WAVE) * Math.PI * 2));
+    }
+    const bottom = Math.min(h, Math.ceil(ring.y + outer));
+    for (let y = Math.max(0, Math.floor(ring.y - outer)); y < bottom; y++) {
+      const dy = (y - ring.y) ** 2;
+      const half = Math.sqrt(Math.max(0, outer * outer - dy));
+      const hole = Math.sqrt(Math.max(0, inner * inner - dy));
+      const [from, to] = [Math.max(0, Math.ceil(ring.x - half)), Math.min(w - 1, Math.floor(ring.x + half))];
+      // Straight over the still water in the middle.
+      const [stop, go] = [Math.ceil(ring.x - hole), Math.floor(ring.x + hole)];
+      for (let x = from; x <= to; x++) {
+        if (x > stop && x < go) x = go;
+        if (x > to) break;
+        const dx = x - ring.x;
+        const at = ((Math.sqrt(dx * dx + dy) - inner) * FINE + 0.5) | 0;
+        height[y * w + x]! += profile[at < 0 ? 0 : at > steps ? steps : at]!;
+      }
+    }
   }
 }
