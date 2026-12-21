@@ -22,6 +22,7 @@ export class Inbox {
   readonly #held = new Map<number, Active>();
   readonly #keys = new Map<number, Active>();
   #lastKey = 0;
+  readonly #freshKey: () => number;
   #queue: InFile[] = [];
   #version = 0;
   #turns = 0;
@@ -30,8 +31,10 @@ export class Inbox {
   readonly #changed: () => void;
   readonly #complete: (bundle: InBundle) => void;
 
-  constructor(o: { store: Storage; send: (message: Message) => unknown; changed: () => void; complete: (bundle: InBundle) => void }) {
+  /** Inboxes that share a store also share where `key`s come from. */
+  constructor(o: { key?: () => number; store: Storage; send: (message: Message) => unknown; changed: () => void; complete: (bundle: InBundle) => void }) {
     this.#store = o.store; this.#send = o.send; this.#changed = o.changed; this.#complete = o.complete;
+    this.#freshKey = o.key ?? (() => ++this.#lastKey);
   }
 
   get busy(): boolean { return this.#active.size > 0 || this.#queue.length > 0; }
@@ -216,7 +219,7 @@ export class Inbox {
       if (!file) break;
       file.state = 'receiving';
       // One that was paused goes on from where it stopped.
-      const active: Active = { ...(this.#held.get(file.info.id) ?? { file, key: ++this.#lastKey, confirmed: 0, expected: null }), turn: ++this.#turns };
+      const active: Active = { ...(this.#held.get(file.info.id) ?? { file, key: this.#freshKey(), confirmed: 0, expected: null }), turn: ++this.#turns };
       this.#held.delete(file.info.id);
       this.#active.set(file.info.id, active);
       this.#keys.set(active.key, active);

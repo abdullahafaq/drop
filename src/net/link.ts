@@ -1,7 +1,8 @@
 // The secure connection to the other device. It pairs over the room server, then sends sealed messages
 // directly where the network allows and through the server where it doesn't.
 import { RELAY, relayCost, ROOM, TRANSFER } from '../shared/config.ts';
-import type { Final, FromServer, Handshake, Role } from '../shared/signal.ts';
+import { isToken } from '../shared/signal.ts';
+import type { Final, FromServer, Handshake, Role, ToServer } from '../shared/signal.ts';
 import { text, token, utf8 } from '../crypto/bytes.ts';
 import type { Bytes } from '../crypto/bytes.ts';
 import { answerAsHost, startAsGuest } from '../crypto/pairing.ts';
@@ -10,14 +11,17 @@ import { Queue } from '../crypto/seal.ts';
 import { Direct } from './direct.ts';
 import type { DirectMessage } from './direct.ts';
 import { Signal } from './signal.ts';
+import type { SignalEvents } from './signal.ts';
 
 /** What this tab needs to get back into its room after a reload. */
 export type Seat =
-  | { role: 'host'; room: string; key: string; link: string; code: string; tries?: number }
-  | { role: 'guest'; room: string; key: string; secret: string; how: 'link' | 'code' };
+  | { role: 'host'; room: string; key: string; link: string; code: string; tries?: number; group?: boolean }
+  | { role: 'guest'; room: string; key: string; secret: string; how: 'link' | 'code'; group?: boolean };
+export type HostSeat = Extract<Seat, { role: 'host' }>;
 
 export type Phase = 'connecting' | 'waiting' | 'pairing' | 'paired' | 'away';
-export type Ending = Final | 'offline' | 'wrong' | 'code-off';
+/** `elsewhere`: the room is a group and this page is for two devices, or the other way round. */
+export type Ending = Final | 'offline' | 'wrong' | 'code-off' | 'elsewhere';
 
 export interface LinkEvents {
   phase(phase: Phase): void;
@@ -33,8 +37,26 @@ export interface LinkEvents {
   ended(why: Ending): void;
 }
 
+/** How messages reach the server: a connection of its own, or a share of a group's (net/group.ts). */
+export interface Channel {
+  readonly open: boolean;
+  readonly buffered: number;
+  send(message: ToServer): void;
+  sendFrame(frame: Bytes): void;
+  stop(): void;
+}
+/** Counts tries at the short code. */
+export interface Guesses {
+  readonly works: boolean;
+  /** Takes one before the guest can find out, so hanging up doesn't give a free guess. */
+  take(): Promise<boolean>;
+  settle(right: boolean): void;
+}
+/** What a link in a group shares with the others. */
+export interface Shared { connect: (on: SignalEvents) => Channel; guesses: Guesses }
+
 /** First byte of every sealed message. */
-const KIND = { app: 0, direct: 1, bye: 2 } as const;
+const KIND = { app: 0, direct: 1, bye: 2, link: 3 } as const;
 const BYE_WITHIN = 1_200;
 /** Closing a direct connection drops what's still queued, so it gets a moment to leave. */
 const BYE_LEAVES = 300;
@@ -62,29 +84,43 @@ export class Link {
   #hello: ReturnType<typeof startAsGuest> | null = null;
   #stopped = false;
   readonly #seat: Seat;
-  readonly #signal: Signal;
+  readonly #signal: Channel;
+  readonly #guesses: Guesses;
+  /** The try this guest is using up, until it's clear whether it was right. */
+  #guessing = false;
   readonly #on: LinkEvents;
   readonly #steps = new Queue();
   readonly #out = { direct: new Queue(), relay: new Queue() };
   readonly #in = { direct: new Queue(), relay: new Queue() };
 
-  constructor(seat: Seat, on: LinkEvents) {
+  constructor(seat: Seat, on: LinkEvents, shared?: Shared) {
     this.#seat = seat;
     this.role = seat.role;
     this.#on = on;
-    this.#signal = new Signal(seat.room, seat.key, token(), {
+    this.#guesses = shared?.guesses ?? this.#ownGuesses();
+    const events: SignalEvents = {
       message: (m) => { void this.#steps.run(() => this.#hear(m)).catch(() => this.#fumble()); },
       frame: (frame) => { this.relayed += relayCost(frame.length); this.#receive('relay', frame); },
       lost: () => { this.#present = false; if (!this.#direct?.open) this.#setPhase(this.#keys ? 'away' : 'connecting'); },
       closed: (why) => this.#end(why === 'rejected' ? 'wrong' : why),
-    });
+    };
+    this.#signal = shared?.connect(events) ?? new Signal(seat.room, seat.key, token(), events);
   }
 
   /** False after too many wrong short codes. */
-  get codeWorks(): boolean { return this.#tries < ROOM.codeTries; }
+  get codeWorks(): boolean { return this.#guesses.works; }
   /** Kept with the seat, so reloading the page doesn't give anybody new guesses. */
   get #tries(): number { return this.#seat.role === 'host' ? this.#seat.tries ?? 0 : 0; }
   set #tries(tries: number) { if (this.#seat.role === 'host') { this.#seat.tries = tries; this.#on.seat(this.#seat); } }
+  #ownGuesses(): Guesses {
+    const works = () => this.#tries < ROOM.codeTries;
+    return {
+      get works() { return works(); },
+      take: async () => { this.#tries++; return true; },
+      settle: (right) => { if (right) this.#tries = 0; },
+    };
+  }
+  #settle(right: boolean) { if (this.#guessing) { this.#guessing = false; this.#guesses.settle(right); } }
   get route(): Route { return this.#direct?.open ? 'direct' : 'relay'; }
 
   /** Sends a sealed message. False means it can't have arrived; after a `reset` everything is agreed again. */
@@ -104,7 +140,7 @@ export class Link {
     return false;
   }
 
-  /** Ends the room for both devices. */
+  /** Ends the room for both devices. In a group, only this guest's part in it. */
   end(): void {
     if (this.role === 'host') { this.#signal.send({ t: 'end' }); this.#end('ended'); return; }
     // The server can't tell whether a guest knows the secret, so a guest asks the host, sealed.
@@ -115,6 +151,7 @@ export class Link {
   /** The page is closing. Says so at once, so the other side doesn't have to work it out. */
   leave(): void {
     this.#stopped = true;
+    this.#settle(false);
     clearTimeout(this.#timer);
     this.#direct?.stop();
     this.#signal.stop();
@@ -138,7 +175,12 @@ export class Link {
 
   async #hear(m: FromServer) {
     switch (m.t) {
-      case 'hi': this.relayed = m.relayed; if (m.peer) this.#met(m.peer); else this.#setPhase(this.#keys ? 'away' : 'waiting'); break;
+      case 'hi':
+        if (this.role === 'guest' && !!m.group !== !!this.#seat.group) { this.#end('elsewhere'); return; }
+        this.relayed = m.relayed;
+        if (m.peer) { this.#met(m.peer); break; }
+        this.#settle(false);
+        this.#setPhase(this.#keys ? 'away' : 'waiting'); break;
       case 'peer': this.#met(m.instance); break;
       case 'away':
         this.#present = false;
@@ -165,6 +207,7 @@ export class Link {
     // A different page, so nothing agreed with the last one counts.
     this.#direct?.stop();
     this.#direct = this.#keys = this.#pending = null;
+    this.#settle(false);
     this.#setPhase('pairing');
     this.#deadline();
     if (this.#seat.role === 'guest') {
@@ -182,6 +225,7 @@ export class Link {
     if (this.role === 'guest') { this.#end(why); return; }
     clearTimeout(this.#timer);
     this.#pending = null;
+    this.#settle(false);
     this.#signal.send({ t: 'reject' });
     this.#setPhase('waiting');
   }
@@ -198,8 +242,13 @@ export class Link {
       }
       const { answer, derived } = await answerAsHost(this.#seat.room, d.how === 'link' ? this.#seat.link : this.#seat.code, d);
       this.#pending = derived;
-      // Counted before the guest can find out, so hanging up doesn't give a free guess.
-      if (d.how === 'code') this.#tries++;
+      if (d.how === 'code') {
+        const allowed = await this.#guesses.take();
+        // In a group this can take a moment, and the guest may be gone by now.
+        if (this.phase !== 'pairing' || this.#stopped) { if (allowed) this.#guesses.settle(true); return; }
+        if (!allowed) { this.#signal.send({ t: 'hs', d: { s: 'no', why: 'code-off' } }); this.#fumble(); return; }
+        this.#guessing = true;
+      }
       this.#signal.send({ t: 'hs', d: answer });
     } else if (d.s === 'confirm' && this.#pending) {
       if (!this.#pending.agrees(d.tag)) {
@@ -208,8 +257,12 @@ export class Link {
         return;
       }
       this.#signal.send({ t: 'hs', d: { s: 'welcome', tag: this.#pending.mine } });
-      this.#tries = 0;
+      const typed = this.#guessing;
+      this.#settle(true);
+      if (!this.#seat.group) this.#tries = 0;
       this.#paired(this.#pending);
+      // So it can come back after the short code was switched off.
+      if (typed && this.#seat.group) void this.#send(KIND.link, utf8(this.#seat.link), 'relay');
     }
   }
 
@@ -285,6 +338,7 @@ export class Link {
       const plain = inner.subarray(1);
       if (inner[0] === KIND.app) this.#on.message(plain);
       else if (inner[0] === KIND.bye && this.role === 'host') this.end();
+      else if (inner[0] === KIND.link && this.#seat.role === 'guest' && isToken(text(plain))) { Object.assign(this.#seat, { secret: text(plain), how: 'link' }); this.#on.seat(this.#seat); }
       else if (inner[0] === KIND.direct && route === 'relay') {
         await this.#direct?.hear(JSON.parse(text(plain)) as DirectMessage).catch(() => { /* the relay keeps working */ });
       }

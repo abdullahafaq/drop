@@ -1,0 +1,187 @@
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
+import { connected, device, fetchFile, file, linkOf, sha } from './devices.ts';
+
+async function open(browser: Browser, o: { relay?: boolean } = {}) {
+  const host = await device(browser, { ...o, path: '/group' });
+  await host.getByRole('button', { name: 'Join one' }).click();
+  await host.getByRole('button', { name: 'Open a room' }).click();
+  const code = (await host.locator('.code').textContent())!;
+  return { host, link: await linkOf(host), code };
+}
+const join = async (browser: Browser, link: string, name: string, o: { relay?: boolean } = {}) => {
+  const page = await device(browser, { ...o, path: link });
+  await page.getByLabel('You\'re shown as').fill(name);
+  await page.getByLabel('You\'re shown as').blur();
+  await connected(page);
+  return page;
+};
+const type = async (browser: Browser, code: string, path = '/group') => {
+  const page = await device(browser, { path });
+  await page.getByRole('button', { name: path === '/' ? 'Receive' : 'Join one' }).click();
+  await page.getByLabel('Enter the code').fill(code);
+  return page;
+};
+const person = (host: Page, name: string) => host.locator('#people .item').filter({ hasText: name });
+
+for (const relay of [false, true]) test(`everyone gets the same file${relay ? ' through the server, sealed' : ''}, also whoever joins later`, async ({ browser }) => {
+  const { host, link } = await open(browser, { relay });
+  const seen: Buffer[] = [];
+  host.on('websocket', (ws) => ws.on('framesent', ({ payload }) => { seen.push(Buffer.from(payload)); }));
+  await host.reload(); // the room survives it, and the listener sees the new connection
+  const guests = await Promise.all(['Sara', 'Omar', 'Lina'].map((name) => join(browser, link, name, { relay })));
+  await expect(host.getByRole('status')).toHaveText('3 people connected');
+  const data = Buffer.concat([Buffer.from('FINDME-CONTENT'), randomBytes(4_000_000)]);
+  await host.locator('#files').setInputFiles(file('FINDME.bin', data));
+  for (const got of await Promise.all(guests.map((g) => fetchFile(g, 'FINDME.bin')))) expect(sha(got.data)).toBe(sha(data));
+  await expect(host.getByText('everyone has it')).toBeVisible();
+  const late = await join(browser, link, 'Late', { relay });
+  await expect(host.getByText('3 of 4 have it')).toBeVisible();
+  await host.getByText('See who has it').click();
+  await expect(host.locator('.who li').filter({ hasText: 'Late' })).toContainText('not yet');
+  expect(sha((await fetchFile(late, 'FINDME.bin')).data)).toBe(sha(data));
+  await expect(host.getByText('everyone has it')).toBeVisible();
+  if (relay) {
+    const wire = Buffer.concat(seen);
+    expect(wire.length).toBeGreaterThan(data.length * 4);
+    expect(wire.includes('FINDME')).toBe(false);
+    expect(wire.includes('Sara')).toBe(false);
+  }
+});
+
+test('a guest can leave without disturbing anyone, and only the host closes the room', async ({ browser }) => {
+  const { host, link } = await open(browser);
+  const [a, b] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Omar')]);
+  await a.getByRole('button', { name: 'Leave' }).click();
+  await expect(a.getByText('Disconnected', { exact: true })).toBeVisible();
+  await expect(person(host, 'Sara')).toHaveCount(0);
+  await expect(host.getByRole('status')).toHaveText('1 person connected');
+  await host.getByRole('button', { name: 'Text', exact: true }).click();
+  await host.getByLabel('Text to send').fill('still here');
+  await host.getByRole('button', { name: 'Send text' }).click();
+  await expect(b.locator('#received').getByText('still here')).toBeVisible();
+  await expect(a.locator('#received').getByText('still here')).toHaveCount(0);
+  host.on('dialog', (d) => void d.accept());
+  await host.getByRole('button', { name: 'Close room' }).click();
+  for (const page of [host, b]) await expect(page.getByText('Disconnected', { exact: true })).toBeVisible();
+  await expect((await device(browser, { path: link })).getByText('That link has expired')).toBeVisible();
+});
+
+test('what guests send reaches only the host, even with the same names and numbers', async ({ browser }) => {
+  const { host, link } = await open(browser);
+  const [a, b] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Sara')]);
+  const [one, two] = [randomBytes(3_000_000), randomBytes(3_000_000)];
+  await a.locator('#files').setInputFiles(file('one.bin', one));
+  await b.locator('#files').setInputFiles(file('two.bin', two));
+  // Both at once, into the same store.
+  const saved = new Map<string, string>();
+  host.on('download', (d) => { void d.path().then(async (path) => saved.set(d.suggestedFilename(), sha(await readFile(path)))); });
+  await host.getByRole('button', { name: 'Download all' }).click();
+  await expect.poll(() => Object.fromEntries(saved), { timeout: 20_000 }).toEqual({ 'one.bin': sha(one), 'two.bin': sha(two) });
+  await expect(host.getByText(/^From Sara, /)).toHaveCount(1);
+  await expect(host.getByText(/^From Sara 2, /)).toHaveCount(1);
+  for (const guest of [a, b]) await expect(guest.locator('#received .item')).toHaveCount(0);
+  // What arrived stays when its sender goes.
+  await a.getByRole('button', { name: 'Leave' }).click();
+  await expect(host.locator('#people .item')).toHaveCount(1);
+  await expect(host.locator('#received .item')).toHaveCount(2);
+});
+
+test('a locked group lets nobody new in, but members can come back', async ({ browser }) => {
+  const { host, link } = await open(browser);
+  const [a, b] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Omar')]);
+  await host.getByRole('switch', { name: /Lock/ }).check();
+  await expect((await device(browser, { path: link })).getByText('This group is locked')).toBeVisible();
+  await a.reload();
+  await connected(a);
+  await host.reload();
+  await expect(host.getByRole('status')).toHaveText('2 people connected', { timeout: 20_000 });
+  await expect(host.getByRole('switch', { name: /Lock/ })).toBeChecked();
+  await host.getByRole('switch', { name: /Lock/ }).uncheck();
+  // Removing somebody locks it again.
+  host.on('dialog', (d) => void d.accept());
+  await host.getByRole('button', { name: 'Remove: Omar' }).click();
+  await expect(b.getByText('You were removed from this group')).toBeVisible();
+  await expect(person(host, 'Omar')).toHaveCount(0);
+  await expect((await device(browser, { path: link })).getByText('This group is locked')).toBeVisible();
+  await expect(host.getByRole('status')).toHaveText('1 person connected');
+});
+
+test('several people can type the code at the same moment, and wrong ones switch it off', async ({ browser }) => {
+  test.slow(); // opens thirteen pages
+  const { host, code } = await open(browser);
+  const guests = await Promise.all(Array.from({ length: 6 }, () => type(browser, code)));
+  for (const g of guests) await connected(g);
+  await expect(host.getByRole('status')).toHaveText('6 people connected');
+  await Promise.all(guests.slice(1).map((g) => g.close()));
+  const wrong = code.slice(0, -1) + (code.endsWith('B') ? 'C' : 'B');
+  await host.getByText('Invite more people').click();
+  // Places are kept for a while, so there's room for one at a time.
+  for (let i = 0; i < 5; i++) { const g = await type(browser, wrong); await expect(g.getByText('That code isn\'t right')).toBeVisible(); await g.close(); }
+  await expect(host.getByText('switched off after 5 wrong tries')).toBeVisible();
+  await expect((await type(browser, code)).getByText('That code was switched off')).toBeVisible();
+  // Somebody who came in with the code still gets back in.
+  await guests[0]!.reload();
+  await connected(guests[0]!);
+});
+
+test('a full group turns people away', async ({ browser }) => {
+  const { host, link } = await open(browser);
+  const strangers = await device(browser);
+  await strangers.evaluate((room) => Promise.all(Array.from({ length: 8 }, (_, i) => new Promise<void>((resolve) => {
+    const ws = new WebSocket(`${location.origin.replace('http', 'ws')}/api/rooms/${room}/ws`, ['drop.v1', String(i).repeat(22), 'y'.repeat(22)]);
+    ws.onmessage = () => resolve();
+    // None of this is a guest's business.
+    ws.onopen = () => { for (const m of ['{"t":"end"}', '{"t":"lock","on":true}', '{"t":"reject","to":1}']) ws.send(m); };
+  }))), link.split('#')[1]!.slice(0, 4));
+  await expect((await device(browser, { path: link })).getByText('This group is full')).toBeVisible();
+  await strangers.close();
+  // Strangers never show up, and lose their places at once.
+  await expect(host.locator('#people .item')).toHaveCount(0);
+  await join(browser, link, 'Sara');
+  await expect(host.getByRole('status')).toHaveText('1 person connected');
+});
+
+test('a code typed on the other page still works', async ({ browser }) => {
+  const { host, code } = await open(browser);
+  const guest = await type(browser, code, '/');
+  await expect(guest).toHaveURL(/\/group$/);
+  await connected(guest);
+  await expect(host.getByRole('status')).toHaveText('1 person connected');
+  const pair = await device(browser);
+  await pair.getByRole('button', { name: 'Receive' }).click();
+  await pair.getByRole('button', { name: 'Create a link' }).click();
+  const other = await type(browser, (await pair.locator('.code').textContent())!);
+  await expect(other).toHaveURL((url) => url.pathname === '/');
+  await Promise.all([connected(pair), connected(other)]);
+});
+
+test('files added before anybody joins, and taken back, behave', async ({ browser }) => {
+  const host = await device(browser, { path: '/group' });
+  await host.locator('#files').setInputFiles([file('keep.txt', Buffer.from('keep')), file('drop.txt', Buffer.from('drop'))]); // opens the room
+  const link = await linkOf(host);
+  await expect(host.getByText('ready for whoever joins')).toHaveCount(2);
+  await host.getByRole('button', { name: 'Remove: drop.txt' }).click();
+  const guest = await join(browser, link, 'Sara');
+  expect((await fetchFile(guest, 'keep.txt')).data.toString()).toBe('keep');
+  await expect(guest.getByText('drop.txt')).toHaveCount(0);
+  for (const page of [host, guest]) await page.getByRole('button', { name: 'End-to-end encrypted' }).click();
+  expect(await guest.locator('#numbers output').textContent()).toBe(await host.locator('#numbers output').textContent());
+});
+
+test('the group page fits a small phone and loads nothing from anywhere else', async ({ browser }) => {
+  const page = await (await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true })).newPage();
+  const trouble: string[] = [];
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') trouble.push(m.text()); });
+  page.on('request', (r) => { if (page.url() !== 'about:blank' && new URL(r.url()).origin !== new URL(page.url()).origin) trouble.push(r.url()); });
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= 320);
+  await page.goto('/group', { waitUntil: 'networkidle' });
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'Join one' }).click();
+  await page.getByRole('button', { name: 'Open a room' }).click();
+  await expect(page.locator('.code')).toBeVisible();
+  expect(await fits()).toBe(true);
+  expect(trouble).toEqual([]);
+});

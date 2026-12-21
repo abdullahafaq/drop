@@ -8,6 +8,8 @@ import { cleanName, cleanPath, unique } from '../src/transfer/names.ts';
 import { Outbox } from '../src/transfer/outbox.ts';
 import type { Picked, Wire } from '../src/transfer/outbox.ts';
 import { batches, decode, encode } from '../src/transfer/protocol.ts';
+import { Shelf } from '../src/transfer/shelf.ts';
+import { SharedGuesses } from '../src/net/group.ts';
 import type { StoreReply } from '../src/transfer/store.ts';
 
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
@@ -21,7 +23,7 @@ const pick = (path: string, data: Bytes): Picked => ({ path, file: new File([dat
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 1); });
 
 /** Two devices joined by a wire that can lose messages, with a store in memory. */
-function devices(o: { lose?: () => boolean; full?: boolean; slow?: boolean; bend?: (b: Bytes) => Bytes } = {}) {
+function devices(o: { lose?: () => boolean; full?: boolean; slow?: boolean; bend?: (b: Bytes) => Bytes; shelf?: Shelf } = {}) {
   const lose = o.lose ?? (() => false);
   const done: InBundle[] = [];
   const parts = new Map<number, Bytes[]>();
@@ -46,7 +48,7 @@ function devices(o: { lose?: () => boolean; full?: boolean; slow?: boolean; bend
   });
   const deliver = async (b: Bytes) => { await Promise.resolve(); if (!lose()) inbox.hear(decode(o.bend ? o.bend(b) : b)); return true; };
   const wire: Wire = { send: (m) => deliver(encode(m)), sendChunk: deliver, clear: async () => { if (o.slow) await settle(); return true; }, window: TRANSFER.windowRelay };
-  const outbox: Outbox = new Outbox(wire, () => {});
+  const outbox: Outbox = new Outbox(wire, () => {}, o.shelf);
   return { inbox, outbox, done };
 }
 async function until(check: () => boolean, nudge = () => {}) {
@@ -234,5 +236,53 @@ describe('messages', () => {
     const parts = [...batches(items)];
     expect(parts.flat()).toEqual(items);
     for (const p of parts) expect(new TextEncoder().encode(JSON.stringify(p)).length).toBeLessThan(41_000);
+  });
+});
+
+describe('groups', () => {
+  test('one shelf gives everybody the same file, hashed once, whatever their speed', async () => {
+    const data = noise(3_000_000);
+    const shelf = new Shelf();
+    const bundle = shelf.bundle('a.bin', false, [pick('a.bin', data)]);
+    const print = bundle.files[0]!.print;
+    let fed = 0;
+    const add = print.add.bind(print);
+    print.add = (at, block) => { const before = print.at; add(at, block); fed += print.at - before; };
+    const people = [devices({ shelf }), devices({ shelf, slow: true }), devices({ shelf })];
+    for (const p of people) p.outbox.put(bundle);
+    await settle();
+    people[1]!.inbox.download(bundle.info.id);
+    people[0]!.inbox.download(bundle.info.id);
+    await until(() => people[0]!.done.length === 1);
+    people[2]!.inbox.download(bundle.info.id); // after it was hashed
+    await until(() => people.every((p) => p.done.length === 1));
+    for (const p of people) expect(p.done[0]!.files[0]!.sha256).toBe(sha(data));
+    expect(fed).toBe(data.length);
+  });
+
+  test('several people can type the code at once, and wrong tries still run out', async () => {
+    const kept: number[] = [];
+    const guesses = new SharedGuesses(2, 0, (n) => kept.push(n));
+    const [a, b] = [guesses.take(), guesses.take()];
+    expect(await Promise.all([a, b])).toEqual([true, true]);
+    let third: boolean | null = null;
+    void guesses.take().then((ok) => { third = ok; });
+    await settle();
+    expect(third).toBe(null); // both tries are still open
+    guesses.settle(true);
+    await settle();
+    expect(third).toBe(true);
+    guesses.settle(false);
+    expect(guesses.works).toBe(true);
+    const fourth = guesses.take();
+    guesses.settle(false);
+    expect(await fourth).toBe(false);
+    expect(guesses.works).toBe(false);
+    expect(kept.at(-1)).toBe(2); // a reload doesn't give new ones
+  });
+
+  test('names are cleaned and cut short', () => {
+    const said = decode(encode({ t: 'name', name: `\u202e${'x'.repeat(100)}` }));
+    expect(said).toEqual({ t: 'name', name: 'x'.repeat(TRANSFER.personLength) });
   });
 });

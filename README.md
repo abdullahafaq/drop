@@ -9,6 +9,7 @@ Send files, folders and text straight to another device. Open [drop.iabd.dev](ht
 - **Full quality.** Nothing is compressed or converted.
 - **Direct.** Devices connect to each other (WebRTC) where the network allows. Otherwise the sealed data passes through the server, which can't read it and doesn't store it.
 - **Picks up where it left off** when a connection drops, as long as both pages stay open.
+- **For two devices or a group.** [Group drop](https://drop.iabd.dev/group) sends to up to 8 people at once.
 - No app, account, ads or trackers.
 
 ## What you can do
@@ -22,13 +23,22 @@ Send files, folders and text straight to another device. Open [drop.iabd.dev](ht
 - **Do something else meanwhile.** The tab shows the progress, and a soft sound tells you when it's done.
 - **Install it** like an app, from your browser's menu.
 
+## Sending to several people
+
+Open [drop.iabd.dev/group](https://drop.iabd.dev/group), add your files, and share one link or code. Everybody downloads at their own pace, and whoever joins later still gets everything.
+
+- See who's in, and who has each file.
+- Lock the room when everyone is there, or remove somebody. Only you can close it.
+- People can send things back to you. They don't see each other's files or names.
+- Each person has their own keys and their own connection to you, so your device uploads one copy for each of them.
+
 ## Limits
 
 - Both pages have to be open at the same time.
-- A link joins two devices and lasts up to 12 hours.
+- A link joins two devices (a group link up to 8 people and you) and lasts up to 12 hours.
 - Photo previews are for JPG, PNG, WebP, GIF and AVIF files up to 40 MB.
 - Received files need free space in the browser's private storage before they're saved. Where a browser has none (some private windows), they're held in memory, up to 1 GB.
-- Without a direct connection, one link can send about 2 GB through the server.
+- Without a direct connection, one link can send about 2 GB through the server. A group shares that.
 - As with every web app, you trust the site to serve the code that's published here. [SECURITY.md](SECURITY.md) says more.
 
 ## How it's built
@@ -38,11 +48,12 @@ TypeScript without a framework, on Cloudflare Workers.
 | Folder | What's in it |
 | --- | --- |
 | `src/crypto` | Key exchange (CPace), sealed messages, links and codes |
-| `src/net` | Room connection, direct connection, and the secure link on top of both |
+| `src/net` | Room connection, direct connection, the secure link on top of both, and groups of links |
 | `src/transfer` | What's offered, what's fetched, storage and checking |
-| `src/ui` | The page, and the dithered water behind it |
+| `src/ui` | The two pages (`app.ts` for two devices, `group-app.ts` for groups), and the dithered water behind them |
+| `parts` | Pieces of HTML both pages use |
 | `src/shared` | Limits and message types used by the page and the server |
-| `worker` | The room server: introduces two devices and passes on sealed messages |
+| `worker` | The room server: introduces devices to each other and passes on sealed messages |
 
 [docs/PROTOCOL.md](docs/PROTOCOL.md) describes every step, from the link to the last byte.
 
@@ -60,7 +71,7 @@ npm run e2e     # two real browsers (first time: npx playwright install chromium
 To host your own copy:
 
 1. In `wrangler.jsonc`, change `name` and `routes`.
-2. Replace `drop.iabd.dev` in `index.html`, `public/_headers`, `public/robots.txt` and `public/sitemap.xml`.
+2. Replace `drop.iabd.dev` in `index.html`, `group.html`, `public/_headers`, `public/robots.txt` and `public/sitemap.xml`.
 3. Run `npm run deploy`.
 
 ## License

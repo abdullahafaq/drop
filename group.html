@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en" data-phase="idle" data-tab="send" data-page="group">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Group drop: send files to several people at once</title>
+  <meta name="description" content="Open a room, share one link, and send files, folders and text to up to 8 people at the same time. End-to-end encrypted, full quality. No app, no account, nothing stored.">
+  <link rel="canonical" href="https://drop.iabd.dev/group">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a0a0c" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Group drop: send files to several people at once">
+  <meta property="og:description" content="One link, up to 8 people. End-to-end encrypted, full quality, no account.">
+  <meta property="og:url" content="https://drop.iabd.dev/group">
+  <meta property="og:image" content="https://drop.iabd.dev/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <script src="/theme.js"></script>
+  <script type="module" src="/src/group.ts"></script>
+</head>
+<body>
+  <canvas class="water" id="water" aria-hidden="true"></canvas>
+  <header class="top">
+    <a class="brand" href="/" id="top"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M10 6h20c15 0 26 11 26 26S45 58 30 58H10zM30 16.500s-11 11.800-11 20a11 11 0 0 0 22 0c0-8.200-11-20-11-20z"/></svg>Drop</a>
+    <nav class="top__nav" aria-label="Page">
+      <a href="#how"><span>How it works</span></a>
+      <a class="top__switch" href="/"><i data-icon="other"></i><span>Two devices</span></a>
+      <a href="https://github.com/abdullahafaq/drop"><i data-icon="code"></i><span>Source</span></a>
+      <!-- part: theme -->
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div class="intro">
+        <h1 id="title">Drop it once. Everyone&nbsp;gets&nbsp;it.</h1>
+        <p>Open a room, share one link, and send to up to 8 people at the same time. Encrypted, full quality, no account.</p>
+      </div>
+
+      <div class="shell">
+        <div class="glow" aria-hidden="true"></div>
+        <div class="box" id="box">
+          <div class="tabs" role="group" aria-label="What do you want to do?">
+            <button type="button" data-tab-choice="send" aria-pressed="true"><i data-icon="up"></i>Start a group</button>
+            <button type="button" data-tab-choice="receive" aria-pressed="false"><i data-icon="people"></i>Join one</button>
+          </div>
+
+          <header class="link">
+            <div class="wire" aria-hidden="true"><span class="node" id="me"></span><span class="wire__line"></span><span class="node"><i data-icon="people"></i></span></div>
+            <div class="link__text">
+              <p class="status" id="status" role="status"></p>
+              <button class="chip" type="button" id="secure" aria-expanded="false" aria-controls="security"><i data-icon="lock"></i>End-to-end encrypted<i data-icon="chevron"></i></button>
+            </div>
+            <button class="button button--small" type="button" id="end"><i data-icon="unplug"></i><span id="end-label">Leave</span></button>
+          </header>
+
+          <section class="security" id="security" aria-label="How this connection is protected" hidden>
+            <div><i data-icon="lock"></i><p><b id="key-title"></b><span id="key-text"></span></p></div>
+            <ul class="numbers" id="numbers"></ul>
+            <div><i data-icon="route"></i><p><b id="route-title"></b><span id="route-text"></span></p></div>
+          </section>
+
+          <div class="stage" id="stage"></div>
+
+          <section class="people" id="people-section" aria-labelledby="people-title" hidden>
+            <header><h2 id="people-title">In the group</h2><label class="switch"><input type="checkbox" id="lock" role="switch" autocomplete="off">Lock, so nobody new can join</label></header>
+            <ol id="people"></ol>
+          </section>
+
+          <div class="give" id="give">
+            <!-- part: add -->
+          <p class="as" id="as" hidden><label for="name">You're shown as</label><input id="name" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done"></p>
+
+          <section class="list" aria-labelledby="received-title"><header><h2 id="received-title">Sent to you</h2><div class="list__tools"><button class="quiet" type="button" id="clear-received" hidden>Clear finished</button><label class="switch"><input type="checkbox" id="auto" role="switch" autocomplete="off">Auto-download</label><button class="button button--small" type="button" id="all" hidden><i data-icon="download"></i>Download all</button></div></header><ol id="received"></ol></section>
+          <section class="list" aria-labelledby="sent-title"><header><h2 id="sent-title">From you</h2></header><ol id="sent"></ol></section>
+        </div>
+      </div>
+    </section>
+
+    <section class="how" id="how" aria-labelledby="how-title">
+      <h2 id="how-title">One file in, a sealed copy for each person</h2>
+      <div class="bento">
+        <article class="card card--wide">
+          <div class="art art--route art--many" aria-hidden="true"><canvas class="water water--small" id="route-water"></canvas><span class="node node--big"><i data-icon="laptop"></i></span><span class="branches"><span></span><span></span><span></span></span><span class="art__guests"><span class="node"><i data-icon="phone"></i></span><span class="node"><i data-icon="laptop"></i></span><span class="node"><i data-icon="phone"></i></span></span></div>
+          <h3>Everyone has their own connection to you</h3>
+          <p>Each one has its own keys. Files go straight to people where their network allows, and pass through our server sealed where it doesn't.</p>
+        </article>
+        <article class="card"><h3>You decide who's in</h3><p>See who has joined, lock the room when everyone is there, or remove somebody. Only you can close it.</p></article>
+        <article class="card"><h3>People can send things back</h3><p>What they add goes to you and nobody else. Guests don't see each other's files or names.</p></article>
+        <div class="card card--wide card--list">
+          <details name="more"><summary>Does it take longer with more people?<i data-icon="chevron"></i></summary><p>Yes. Your device sends every person their own copy, so 1 GB for five people means uploading 5 GB. On the same Wi-Fi that's usually quick.</p></details>
+          <details name="more"><summary>Can somebody join later?<i data-icon="chevron"></i></summary><p>Yes, for up to 12 hours while your page is open. They get everything you've added so far, unless you've removed it or locked the room.</p></details>
+          <details name="more"><summary>What if somebody leaves or loses their connection?<i data-icon="chevron"></i></summary><p>Nobody else notices. If they come back, their transfer carries on. If you close your page, everybody's transfers stop.</p></details>
+          <details name="more" id="privacy"><summary>What does the server know?<i data-icon="chevron"></i></summary><p>How many devices are in the room, their network addresses while they are, and how much encrypted data it passed on. It never sees files, names or text, and it deletes the room afterwards. When you connect directly, your device and the other person's can see each other's network address.</p></details>
+          <details name="more"><summary>How big can files be?<i data-icon="chevron"></i></summary><p>There's no fixed limit on a direct connection. Through our server, one room can send about 2 GB in total, shared by everyone in it.</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- part: foot -->
+</body>
+</html>

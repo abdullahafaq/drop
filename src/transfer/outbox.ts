@@ -1,10 +1,10 @@
 // Everything this device offers. The other side asks for files, from any point, and gets them in order.
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
 import { TRANSFER } from '../shared/config.ts';
 import { batches, encodeChunk } from './protocol.ts';
 import type { BundleInfo, FileInfo, Message, Want } from './protocol.ts';
-import { cleanName, cleanPath, unique } from './names.ts';
+import { Shelf } from './shelf.ts';
+import type { Picked, Print, ShelfBundle, ShelfNote } from './shelf.ts';
+export type { Picked } from './shelf.ts';
 
 /** The connection, as far as sending goes. */
 export interface Wire {
@@ -15,54 +15,50 @@ export interface Wire {
   readonly window: number;
 }
 
-export interface Picked { path: string; file: File }
-export interface OutFile { info: FileInfo; file: File; confirmed: number; saved: boolean; sha256: string | null; failed: boolean }
+export interface OutFile { info: FileInfo; file: File; print: Print; confirmed: number; saved: boolean; readonly sha256: string | null; failed: boolean }
 export interface OutBundle { info: BundleInfo; files: OutFile[]; at: number }
-export interface OutNote { id: number; text: string; at: number }
+export type OutNote = ShelfNote;
 
 interface Stream extends Want { at: number; confirmed: number; wake: (() => void) | null }
-interface Hashing { hash: ReturnType<typeof sha256.create>; at: number }
 
 export class Outbox {
   readonly bundles = new Map<number, OutBundle>();
   readonly notes = new Map<number, OutNote>();
   readonly #files = new Map<number, OutFile>();
-  readonly #hashing = new Map<number, Hashing>();
   readonly #streams = new Map<number, Stream>();
-  #ids = 0;
   #version = -1;
   readonly #wire: Wire;
   readonly #changed: () => void;
 
-  constructor(wire: Wire, changed: () => void) { this.#wire = wire; this.#changed = changed; }
+  readonly #shelf: Shelf;
+
+  constructor(wire: Wire, changed: () => void, shelf = new Shelf()) { this.#wire = wire; this.#changed = changed; this.#shelf = shelf; }
 
   get busy(): boolean { return this.#streams.size > 0; }
   /** Whether the other device is asking for any of these files right now. */
   wanted(bundle: OutBundle): boolean { return bundle.files.some((f) => this.#streams.has(f.info.id)); }
 
   add(name: string, folder: boolean, picked: Picked[]): OutBundle {
-    const paths = unique(picked.map((p) => cleanPath(p.path)));
-    const id = ++this.#ids;
-    const files = picked.map(({ file }, i): OutFile => ({
-      info: { id: ++this.#ids, bundle: id, path: paths[i] ?? 'file', size: file.size, modified: Math.max(0, Math.floor(file.lastModified)) },
-      file, confirmed: 0, saved: false, sha256: null, failed: false,
-    }));
-    const info: BundleInfo = { id, name: cleanName(name), folder, count: files.length, size: files.reduce((n, f) => n + f.info.size, 0) };
-    const bundle: OutBundle = { info, files, at: Date.now() };
-    this.bundles.set(id, bundle);
+    return this.put(this.#shelf.bundle(name, folder, picked));
+  }
+  /** Offers something from the shelf. */
+  put({ info, files: shelved, at }: ShelfBundle): OutBundle {
+    const files = shelved.map((f): OutFile => ({ ...f, confirmed: 0, saved: false, failed: false, get sha256() { return f.print.sha256; } }));
+    const bundle: OutBundle = { info, files, at };
+    this.bundles.set(info.id, bundle);
     for (const f of files) this.#files.set(f.info.id, f);
     void this.#offer(bundle);
     this.#changed();
     return bundle;
   }
-  say(text: string): void {
-    const note: OutNote = { id: ++this.#ids, text, at: Date.now() };
+  say(text: string): void { this.tell(this.#shelf.note(text)); }
+  tell(note: OutNote): void {
     this.notes.set(note.id, note);
-    void this.#wire.send({ t: 'note', id: note.id, text });
+    void this.#wire.send({ t: 'note', id: note.id, text: note.text });
     this.#changed();
   }
   withdraw(id: number): void {
-    for (const f of this.bundles.get(id)?.files ?? []) { this.#files.delete(f.info.id); this.#hashing.delete(f.info.id); this.#stop(f.info.id); }
+    for (const f of this.bundles.get(id)?.files ?? []) { this.#files.delete(f.info.id); this.#stop(f.info.id); }
     this.bundles.delete(id);
     void this.#wire.send({ t: 'withdraw', bundle: id });
     this.#changed();
@@ -109,7 +105,7 @@ export class Outbox {
     const f = this.#files.get(want.id);
     if (!f) { void this.#wire.send({ t: 'gone', id: want.id }); return; }
     // Nobody can have more than was sent, and the hash has to see every byte in order.
-    const from = Math.min(want.from, f.sha256 ? f.info.size : this.#hashing.get(want.id)?.at ?? 0);
+    const from = Math.min(want.from, f.print.at);
     const stream: Stream = { ...want, at: from, confirmed: from, wake: null };
     this.#streams.set(want.id, stream);
     f.failed = false;
@@ -132,7 +128,7 @@ export class Outbox {
       const block = new Uint8Array(await f.file.slice(s.at, Math.min(size, s.at + TRANSFER.chunk * TRANSFER.chunksPerRead)).arrayBuffer());
       if (!block.length) throw new Error('changed');
       if (!live()) return;
-      this.#hash(f, s.at, block);
+      f.print.add(s.at, block);
       for (let i = 0; i < block.length; i += TRANSFER.chunk) {
         const data = block.subarray(i, i + TRANSFER.chunk);
         while (live() && s.at - s.confirmed > this.#wire.window) await new Promise<void>((resolve) => { s.wake = resolve; });
@@ -144,16 +140,6 @@ export class Outbox {
         if (!live()) return;
       }
     }
-    if (size === 0) this.#hash(f, 0, new Uint8Array());
     if (f.sha256) await this.#wire.send({ t: 'done', id, turn: s.turn, sha256: f.sha256 });
-  }
-
-  /** Adds bytes to the file's SHA-256, skipping any it has seen already. */
-  #hash(f: OutFile, at: number, block: Uint8Array) {
-    if (f.sha256) return;
-    let h = this.#hashing.get(f.info.id);
-    if (!h) this.#hashing.set(f.info.id, h = { hash: sha256.create(), at: 0 });
-    if (at + block.length > h.at) { h.hash.update(block.subarray(h.at - at)); h.at = at + block.length; }
-    if (h.at === f.info.size) { f.sha256 = bytesToHex(h.hash.digest()); this.#hashing.delete(f.info.id); }
   }
 }

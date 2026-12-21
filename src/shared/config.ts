@@ -7,6 +7,12 @@ export const ROOM = {
   secretLength: 4,
   /** Wrong short codes before the short code is switched off. The link keeps working. */
   codeTries: 3,
+  /** More people means more honest mistakes. */
+  groupCodeTries: 5,
+  /** How many can join a group, besides whoever opened it. Each one costs that person another upload. */
+  groupGuests: 8,
+  /** Devices that left a group and may come back to their old place. */
+  groupRemembers: 64,
   hours: 12,
   /** How long a room stays open with nobody in it. */
   emptyMinutes: 10,
@@ -17,6 +23,8 @@ export const ROOM = {
 export const RELAY = {
   /** The largest message the server passes on, in bytes. */
   maxFrame: 66_000,
+  /** In a group, the host's messages start with who they're for, or from. */
+  address: 2,
   maxText: 4_000,
   /** The most one room may send through the server when no direct connection is possible. */
   maxBytes: 2 * 1024 ** 3,
@@ -46,6 +54,7 @@ export const TRANSFER = {
   filesPerBundle: 5_000,
   bundles: 500,
   nameLength: 255,
+  personLength: 40,
   pathLength: 1_024,
   maxFileSize: 2 ** 44,
 } as const;

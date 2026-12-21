@@ -27,12 +27,9 @@
     <a class="brand" href="/" id="top"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M10 6h20c15 0 26 11 26 26S45 58 30 58H10zM30 16.500s-11 11.800-11 20a11 11 0 0 0 22 0c0-8.200-11-20-11-20z"/></svg>Drop</a>
     <nav class="top__nav" aria-label="Page">
       <a href="#how"><span>How it works</span></a>
+      <a class="top__switch" href="/group"><i data-icon="people"></i><span>Group drop</span></a>
       <a href="https://github.com/abdullahafaq/drop"><i data-icon="code"></i><span>Source</span></a>
-      <div class="theme" role="group" aria-label="Theme">
-        <button type="button" data-theme-choice="system" aria-label="Match system" title="Match system"><i data-icon="monitor"></i></button>
-        <button type="button" data-theme-choice="light" aria-label="Light" title="Light"><i data-icon="sun"></i></button>
-        <button type="button" data-theme-choice="dark" aria-label="Dark" title="Dark"><i data-icon="moon"></i></button>
-      </div>
+      <!-- part: theme -->
     </nav>
   </header>
 
@@ -69,22 +66,7 @@
           <div class="stage" id="stage"></div>
 
           <div class="give" id="give">
-            <span class="give__art" aria-hidden="true"><i data-icon="upload"></i></span>
-            <p class="give__title" id="give-title">Drop anything here</p>
-            <p class="give__hint" id="give-hint">Files, folders or photos. You can paste too.</p>
-            <div class="give__actions">
-              <button class="button button--main" type="button" id="pick-files"><i data-icon="files"></i>Choose files</button>
-              <button class="button" type="button" id="pick-folder"><i data-icon="folder"></i>Folder</button>
-              <button class="button" type="button" id="open-write" aria-expanded="false" aria-controls="write"><i data-icon="text"></i>Text</button>
-            </div>
-            <input type="file" id="files" multiple hidden>
-            <input type="file" id="folder" webkitdirectory hidden>
-          </div>
-          <form class="write" id="write" hidden>
-            <label class="hidden" for="text">Text to send</label>
-            <textarea id="text" rows="3" dir="auto" placeholder="Write or paste some text"></textarea>
-            <button class="button button--main" type="submit"><i data-icon="up"></i>Send text</button>
-          </form>
+            <!-- part: add -->
 
           <section class="list" aria-labelledby="received-title"><header><h2 id="received-title">Sent to you</h2><div class="list__tools"><button class="quiet" type="button" id="clear-received" hidden>Clear finished</button><label class="switch"><input type="checkbox" id="auto" role="switch" autocomplete="off">Auto-download</label><button class="button button--small" type="button" id="all" hidden><i data-icon="download"></i>Download all</button></div></header><ol id="received"></ol></section>
           <section class="list" aria-labelledby="sent-title"><header><h2 id="sent-title">From you</h2><button class="quiet" type="button" id="clear-sent" hidden>Clear finished</button></header><ol id="sent"></ol></section>
@@ -114,28 +96,12 @@
           <details name="more"><summary>Do both pages have to stay open?<i data-icon="chevron"></i></summary><p>Yes, until everything has arrived. Nothing is stored in between, so there's nothing to collect later. If a connection drops, the transfer carries on when it's back.</p></details>
           <details name="more"><summary>How big can files be?<i data-icon="chevron"></i></summary><p>There's no fixed limit on a direct connection, as long as the receiving device has enough free space. Through our server, one link can send about 2 GB. Several gigabytes work best on a computer.</p></details>
           <details name="more" id="privacy"><summary>What does the server know?<i data-icon="chevron"></i></summary><p>That two devices are connected, their network addresses while they are, and how much encrypted data it passed on. It never sees files, names or text, and it deletes the room afterwards. There are no accounts, cookies, ads or trackers. When you connect directly, the other person's device can see your network address.</p></details>
-          <details name="more"><summary>Who can open my link?<i data-icon="chevron"></i></summary><p>Whoever has it, so send it only to the person it's for. It joins two devices, and anyone after that is turned away.</p></details>
+          <details name="more"><summary>Who can open my link?<i data-icon="chevron"></i></summary><p>Whoever has it, so send it only to the person it's for. It joins two devices, and anyone after that is turned away. To send to several people at once, use <a href="/group">Group drop</a>.</p></details>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="foot">
-    <div class="foot__plate">
-      <div class="foot__bricks" aria-hidden="true"><span class="fb"></span><span class="fb"></span><span class="fb"></span><span class="fb"></span><span class="fb"></span><span class="fb"></span><span class="fb"></span><span class="fb"></span></div>
-      <p class="foot__word" aria-hidden="true">drop<span>.iabd.dev</span></p>
-      <div class="foot__row">
-        <nav class="foot__links" aria-label="Footer">
-          <a href="https://tools.iabd.dev">More free tools</a>
-          <a href="https://github.com/abdullahafaq/drop">Source code</a>
-          <a href="#privacy">Privacy</a>
-          <a href="https://github.com/abdullahafaq/drop/blob/main/SECURITY.md">Security</a>
-        </nav>
-        <p class="foot__credit">Maintained by <a href="https://byabd.com">byabd.com</a></p>
-        <a class="foot__top" href="#top">Back to top<i data-icon="up"></i></a>
-      </div>
-    </div>
-  </footer>
-  <noscript><p class="noscript">Drop needs JavaScript, because the encryption happens in your browser.</p></noscript>
+  <!-- part: foot -->
 </body>
 </html>

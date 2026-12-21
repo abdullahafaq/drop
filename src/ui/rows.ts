@@ -1,6 +1,7 @@
 // The two lists: what you're sending and what you were sent.
 import type { InBundle, InNote, Problem } from '../transfer/inbox.ts';
 import type { OutBundle, OutNote } from '../transfer/outbox.ts';
+import type { ShelfBundle } from '../transfer/shelf.ts';
 import { button, copyButton, h, setText } from './dom.ts';
 import { icon, kindOf } from './icons.ts';
 import type { IconName } from './icons.ts';
@@ -10,7 +11,7 @@ import { picture } from './picture.ts';
 /** Longer lists than this are cut short on the page. */
 const LISTED = 500;
 
-interface Row { element: HTMLLIElement; update(): void }
+export interface Row { element: HTMLLIElement; update(): void }
 
 /** Keeps a list on the page in step with the data, reusing rows so nothing loses focus. */
 export class Rows<T extends object> {
@@ -48,7 +49,7 @@ function fingerprint(folder: boolean, files: () => { path: string; sha256: strin
     },
   };
 }
-function frame(name: string, kind: IconName) {
+export function frame(name: string, kind: IconName) {
   const title = h('p', { class: 'item__name', title: name, dir: 'auto' }, name);
   const note = h('p', { class: 'item__note' });
   const actions = h('div', { class: 'item__actions' });
@@ -57,10 +58,10 @@ function frame(name: string, kind: IconName) {
   const element = h('li', { class: 'item' }, tile, h('div', { class: 'item__text' }, title, note), actions, progress);
   return { element, tile, note, actions, progress };
 }
-const iconFor = (b: OutBundle | InBundle): IconName => (b.info.folder ? 'folder' : kindOf(b.info.name));
-const contents = (b: OutBundle | InBundle) => (b.info.folder ? `${count(b.info.count, 'file')}, ` : '') + bytes(b.info.size);
+export const iconFor = (b: ShelfBundle | OutBundle | InBundle): IconName => (b.info.folder ? 'folder' : kindOf(b.info.name));
+export const contents = (b: ShelfBundle | OutBundle | InBundle) => (b.info.folder ? `${count(b.info.count, 'file')}, ` : '') + bytes(b.info.size);
 /** What's in a folder, to look through before downloading it. */
-function inside(bundle: OutBundle | InBundle) {
+export function inside(bundle: ShelfBundle | OutBundle | InBundle) {
   const list = h('ul');
   const all = h('details', { class: 'proof inside' }, h('summary', {}, icon('files'), 'See what\'s inside', icon('chevron')), list);
   /** Only once somebody looks, because a folder can have thousands of files, and only when all of them are known. */
@@ -82,11 +83,12 @@ function address(text: string): string | null {
   return (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : null;
 }
 /** Something that's text on both sides. */
-export function noteRow(note: OutNote | InNote, received = false): Row {
+export function noteRow(note: OutNote | InNote, received = false, from?: () => string): Row {
   const text = h('p', { class: 'item__said', dir: 'auto' }, note.text);
+  const who = from && h('p', { class: 'item__note' });
   const href = received ? address(note.text) : null;
   const open = href && h('a', { class: 'button button--small button--main', href, target: '_blank', rel: 'noopener noreferrer', title: href }, icon('open'), 'Open');
-  return { element: h('li', { class: 'item item--note' }, h('span', { class: 'tile' }, icon('text')), text, h('div', { class: 'item__actions' }, open, copyButton('Copy', () => note.text, 'button button--small'))), update() {} };
+  return { element: h('li', { class: 'item item--note' }, h('span', { class: 'tile' }, icon('text')), who ? h('div', { class: 'item__text' }, text, who) : text, h('div', { class: 'item__actions' }, open, copyButton('Copy', () => note.text, 'button button--small'))), update() { if (who) setText(who, `From ${from()}`); } };
 }
 
 export function sentRow(bundle: OutBundle, o: { state: () => 'connected' | 'waiting' | 'ended'; wanted: () => boolean; withdraw: () => void }): Row {
@@ -130,7 +132,7 @@ const PROBLEMS: Record<Problem, string> = {
   full: 'There isn\'t enough free space on this device.',
 };
 
-export function receivedRow(bundle: InBundle, o: { download: () => void; pause: () => void; resume: () => void; cancel: () => void; save: () => void; share: (() => void) | null; connected: () => boolean }): Row {
+export function receivedRow(bundle: InBundle, o: { download: () => void; pause: () => void; resume: () => void; cancel: () => void; save: () => void; share: (() => void) | null; connected: () => boolean; /** Whose it is, where that isn't obvious. */ from?: () => string }): Row {
   const name = bundle.info.name;
   const { element, tile, note, actions, progress } = frame(name, iconFor(bundle));
   const get = button('Download', 'download', o.download, { look: 'main', about: name });
@@ -168,7 +170,8 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; pause: 
       if (verified && !drawn && !bundle.info.folder) { drawn = true; void picture(tile, name, bundle.files[0]?.blob); }
       progress.hidden = !moving && !paused;
       progress.value = bundle.info.size ? at / bundle.info.size : 0;
-      setText(note, bundle.unsaved ? 'Couldn\'t be saved. Is there enough free space?' : verified ? contents(bundle) : bundle.problem ? PROBLEMS[bundle.problem] : moving ? moved(at, bundle.info.size, rate) : paused ? `${moved(at, bundle.info.size, 0)}, paused` : contents(bundle));
+      const from = o.from ? `From ${o.from()}, ` : '';
+      setText(note, bundle.unsaved ? 'Couldn\'t be saved. Is there enough free space?' : verified ? from + contents(bundle) : bundle.problem ? PROBLEMS[bundle.problem] : moving ? moved(at, bundle.info.size, rate) : paused ? `${moved(at, bundle.info.size, 0)}, paused` : from + contents(bundle));
       check.show(verified);
     },
   };

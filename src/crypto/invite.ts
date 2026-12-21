@@ -5,7 +5,7 @@ import { isRoomName, isToken } from '../shared/signal.ts';
 
 export interface Invite { room: string; secret: string; how: 'link' | 'code' }
 
-export const linkFor = (origin: string, room: string, secret: string): string => `${origin}/#${room}.${secret}`;
+export const linkFor = (origin: string, room: string, secret: string, path = '/'): string => `${origin}${path}#${room}.${secret}`;
 export const codeFor = (room: string, secret: string): string => `${room}-${secret}`;
 
 export function readLink(hash: string): Invite | null {

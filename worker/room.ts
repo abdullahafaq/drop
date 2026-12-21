@@ -1,18 +1,23 @@
-// One room is one Durable Object with two seats: the host, who opened it, and one guest. It passes
-// messages between them and can't read any that matter: files, names and text are sealed by the pages.
-// Nothing sent is ever stored; only who holds which seat is, until the room ends.
+// One room is one Durable Object: the host, who opened it, and one guest, or up to eight in a group. It
+// passes messages between the host and each guest and can't read any that matter: files, names and text
+// are sealed by the pages. Guests never reach each other. Nothing sent is ever stored; only who holds
+// which place is, until the room ends.
 import { DurableObject } from 'cloudflare:workers';
 import { RELAY, relayCost, ROOM } from '../src/shared/config.ts';
-import { isToken, PROTOCOL } from '../src/shared/signal.ts';
-import type { Final, FromServer, Role, ToServer } from '../src/shared/signal.ts';
+import { isToken, PARTINGS, PROTOCOL } from '../src/shared/signal.ts';
+import type { Final, FromServer, Parting, Role, ToServer } from '../src/shared/signal.ts';
 import type { Env } from './index.ts';
 
-interface Saved { host: string; guest: string | null; guestLeft: number; opened: number }
-interface Seat { role: Role; instance: string }
+/** `left` is when a guest was last seen leaving. Its place is kept for a while after that. */
+interface Guest { id: number; key: string; left: number }
+interface Saved { host: string; opened: number; group?: boolean; locked?: boolean; guests?: Guest[]; lastId?: number }
+/** Kept with each connection. The host's `id` is 0. */
+interface Seat { role: Role; instance: string; id: number; group: boolean }
 
 /** How often the amount relayed is written down, so a restart can't reset it. */
 const NOTE_EVERY = 64 * 1024 ** 2;
 const MINUTE = 60_000;
+const MAX_ID = 0xffff;
 
 export class Room extends DurableObject<Env> {
   #relayed = 0;
@@ -29,9 +34,9 @@ export class Room extends DurableObject<Env> {
   }
 
   /** Claims this name. False if the room is already in use. */
-  async open(host: string): Promise<boolean> {
+  async open(host: string, group: boolean): Promise<boolean> {
     if (await this.ctx.storage.get('room')) return false;
-    await this.#save({ host, guest: null, guestLeft: 0, opened: Date.now() });
+    await this.#save({ host, group, opened: Date.now() });
     await this.ctx.storage.setAlarm(Date.now() + ROOM.emptyMinutes * MINUTE);
     return true;
   }
@@ -46,38 +51,70 @@ export class Room extends DurableObject<Env> {
 
     const room = await this.ctx.storage.get<Saved>('room');
     if (!room || !isToken(key) || !isToken(instance)) return refuse('no-room');
+    const group = room.group === true;
     const role: Role = key === room.host ? 'host' : 'guest';
+    let id = 0;
     if (role === 'guest') {
-      const waiting = Date.now() - room.guestLeft < ROOM.guestGraceSeconds * 1000;
-      if (room.guest && room.guest !== key && (this.#at('guest') || waiting)) return refuse('full');
-      room.guest = key;
+      const place = this.#place(room, key);
+      if (typeof place === 'string') return refuse(place);
+      ({ id } = place);
     }
 
-    this.#at(role)?.close(4000, 'replaced' satisfies Final);
-    this.ctx.acceptWebSocket(ws, [role]);
-    ws.serializeAttachment({ role, instance } satisfies Seat);
+    this.#at(id)?.close(4000, 'replaced' satisfies Final);
+    this.ctx.acceptWebSocket(ws, [tag(id)]);
+    ws.serializeAttachment({ role, instance, id, group } satisfies Seat);
     await this.#save(room);
     await this.ctx.storage.setAlarm(room.opened + ROOM.hours * 60 * MINUTE);
 
-    const peer = this.#at(role === 'host' ? 'guest' : 'host');
-    this.#tell(ws, { t: 'hi', peer: peer ? seatOf(peer).instance : null, relayed: this.#relayed });
-    this.#tell(peer, { t: 'peer', instance });
+    const relayed = this.#relayed;
+    if (role === 'guest') {
+      const host = this.#at(0);
+      this.#tell(ws, { t: 'hi', peer: host ? seatOf(host).instance : null, relayed, ...(group && { group }) });
+      this.#tell(host, { t: 'peer', instance, ...(group && { from: id }) });
+      return reply();
+    }
+    const guests = this.#guests();
+    if (group) this.#tell(ws, { t: 'hi', peer: null, relayed, group, locked: room.locked === true, guests: guests.map((g) => ({ id: seatOf(g).id, instance: seatOf(g).instance })) });
+    else this.#tell(ws, { t: 'hi', peer: guests[0] ? seatOf(guests[0]).instance : null, relayed });
+    for (const guest of guests) this.#tell(guest, { t: 'peer', instance });
     return reply();
+  }
+
+  /** The guest's old place, a new one, or why there is none. */
+  #place(room: Saved, key: string): Guest | Final {
+    const guests = room.guests ?? [];
+    const known = guests.find((g) => g.key === key);
+    const taken = (g: Guest) => !!this.#at(g.id) || Date.now() - g.left < ROOM.guestGraceSeconds * 1000;
+    if (guests.filter((g) => g !== known && taken(g)).length >= (room.group ? ROOM.groupGuests : 1)) return room.group ? 'group-full' : 'full';
+    if (known) return known;
+    if (room.locked) return 'locked';
+    const id = (room.lastId ?? 0) + 1;
+    if (id > MAX_ID) return 'group-full';
+    room.lastId = id;
+    const guest: Guest = { id, key, left: 0 };
+    // Forgets whoever has been gone longest.
+    const gone = guests.filter((g) => !taken(g)).toSorted((a, b) => b.left - a.left).slice(0, room.group ? ROOM.groupRemembers : 0);
+    room.guests = [...guests.filter(taken), ...gone, guest];
+    return guest;
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
     if (!this.#allows(ws)) return;
-    const { role } = seatOf(ws);
-    const peer = this.#at(role === 'host' ? 'guest' : 'host');
-    if (typeof data !== 'string') return this.#relay(ws, peer, data);
+    const { role, id, group } = seatOf(ws);
+    if (typeof data !== 'string') return this.#relay(ws, data);
     if (data.length > RELAY.maxText) return;
     let message: ToServer;
     try { message = JSON.parse(data) as ToServer; } catch { return; }
+    if (role === 'guest') {
+      if (message?.t === 'hs') this.#tell(this.#at(0), { t: 'hs', d: message.d, ...(group && { from: id }) });
+      // Only the host may do more: a guest may be somebody who doesn't know the secret.
+      return;
+    }
     switch (message?.t) {
-      case 'hs': this.#tell(peer, { t: 'hs', d: message.d }); break;
-      case 'reject': if (role === 'host') await this.#reject(); break;
-      // Only the host may end a room: a guest may be somebody who doesn't know the secret.
-      case 'end': if (role === 'host') await this.#end(); break;
+      case 'hs': this.#tell(group ? this.#guest(message.to) : this.#guests()[0], { t: 'hs', d: message.d }); break;
+      case 'reject': await this.#reject(group ? message.to : undefined, group ? message.why : 'rejected'); break;
+      case 'lock': if (group) await this.#lock(message.on === true); break;
+      case 'end': await this.#end(); break;
       default:
     }
   }
@@ -92,8 +129,10 @@ export class Room extends DurableObject<Env> {
   }
 
   #save(room: Saved) { return this.ctx.storage.put('room', room); }
-  /** The open connection in a seat. */
-  #at(role: Role): WebSocket | undefined { return this.ctx.getWebSockets(role).find(isOpen); }
+  /** The open connection in a place. */
+  #at(id: number): WebSocket | undefined { return this.ctx.getWebSockets(tag(id)).find(isOpen); }
+  #guest(id: unknown): WebSocket | undefined { return Number.isInteger(id) && id !== 0 ? this.#at(id as number) : undefined; }
+  #guests(): WebSocket[] { return this.ctx.getWebSockets().filter((ws) => isOpen(ws) && seatOf(ws).role === 'guest'); }
   #tell(ws: WebSocket | undefined, message: FromServer) {
     try { ws?.send(JSON.stringify(message)); } catch { /* it's on its way out */ }
   }
@@ -104,31 +143,52 @@ export class Room extends DurableObject<Env> {
     return ++c.count <= RELAY.perSecond;
   }
 
-  #relay(from: WebSocket, to: WebSocket | undefined, data: ArrayBuffer) {
-    if (data.byteLength > RELAY.maxFrame || !to) return;
+  #relay(from: WebSocket, data: ArrayBuffer) {
+    const { role, id, group } = seatOf(from);
+    let to: WebSocket | undefined;
+    let frame = data;
+    if (role === 'host' && group) {
+      if (data.byteLength <= RELAY.address) return;
+      to = this.#guest(new DataView(data).getUint16(0));
+      frame = data.slice(RELAY.address);
+    } else to = role === 'host' ? this.#guests()[0] : this.#at(0);
+    if (frame.byteLength > RELAY.maxFrame || !to) return;
     if (this.#relayed >= RELAY.maxBytes) { this.#tell(from, { t: 'spent' }); return; }
-    this.#relayed += relayCost(data.byteLength);
+    this.#relayed += relayCost(frame.byteLength);
     if (this.#relayed - this.#noted >= NOTE_EVERY) {
       this.#noted = this.#relayed;
       void this.ctx.storage.put('relayed', this.#relayed);
     }
-    try { to.send(data); } catch { /* it's on its way out */ }
+    if (role === 'guest' && group) {
+      const addressed = new Uint8Array(RELAY.address + frame.byteLength);
+      new DataView(addressed.buffer).setUint16(0, id);
+      addressed.set(new Uint8Array(frame), RELAY.address);
+      frame = addressed.buffer;
+    }
+    try { to.send(frame); } catch { /* it's on its way out */ }
   }
 
-  /** The host found out that the guest doesn't know the secret. */
-  async #reject() {
+  /** The host found out that a guest doesn't know the secret, or sends it away. */
+  async #reject(id: number | undefined, why: Parting = 'rejected') {
     const room = await this.ctx.storage.get<Saved>('room');
-    if (room) await this.#save({ ...room, guest: null, guestLeft: 0 });
-    this.#at('guest')?.close(4000, 'rejected' satisfies Final);
+    const guests = room?.group ? [this.#guest(id)] : this.#guests();
+    if (room) await this.#save({ ...room, guests: room.group ? (room.guests ?? []).filter((g) => g.id !== id) : [] });
+    for (const guest of guests) guest?.close(4000, (PARTINGS.includes(why) ? why : 'rejected') satisfies Final);
+  }
+  async #lock(on: boolean) {
+    const room = await this.ctx.storage.get<Saved>('room');
+    if (room) await this.#save({ ...room, locked: on });
   }
 
   async #gone(ws: WebSocket) {
-    const { role } = seatOf(ws);
-    if (this.#at(role)) return; // already back on a new connection
-    this.#tell(this.#at(role === 'host' ? 'guest' : 'host'), { t: 'away' });
+    const { role, id, group } = seatOf(ws);
+    if (this.#at(id)) return; // already back on a new connection
+    if (role === 'guest') this.#tell(this.#at(0), { t: 'away', ...(group && { from: id }) });
+    else for (const guest of this.#guests()) this.#tell(guest, { t: 'away' });
     const room = await this.ctx.storage.get<Saved>('room');
     if (!room) return;
-    if (role === 'guest' && room.guest) await this.#save({ ...room, guestLeft: Date.now() });
+    const guest = room.guests?.find((g) => role === 'guest' && g.id === id);
+    if (guest) { guest.left = Date.now(); await this.#save(room); }
     if (!this.ctx.getWebSockets().some(isOpen)) await this.ctx.storage.setAlarm(Date.now() + ROOM.emptyMinutes * MINUTE);
   }
 
@@ -140,5 +200,6 @@ export class Room extends DurableObject<Env> {
   }
 }
 
+const tag = (id: number) => `place-${id}`;
 const isOpen = (ws: WebSocket) => ws.readyState === WebSocket.OPEN;
 const seatOf = (ws: WebSocket) => ws.deserializeAttachment() as Seat;

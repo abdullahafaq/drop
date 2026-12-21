@@ -1,0 +1,16 @@
+<span class="give__art" aria-hidden="true"><i data-icon="upload"></i></span>
+            <p class="give__title" id="give-title">Drop anything here</p>
+            <p class="give__hint" id="give-hint">Files, folders or photos. You can paste too.</p>
+            <div class="give__actions">
+              <button class="button button--main" type="button" id="pick-files"><i data-icon="files"></i>Choose files</button>
+              <button class="button" type="button" id="pick-folder"><i data-icon="folder"></i>Folder</button>
+              <button class="button" type="button" id="open-write" aria-expanded="false" aria-controls="write"><i data-icon="text"></i>Text</button>
+            </div>
+            <input type="file" id="files" multiple hidden>
+            <input type="file" id="folder" webkitdirectory hidden>
+          </div>
+          <form class="write" id="write" hidden>
+            <label class="hidden" for="text">Text to send</label>
+            <textarea id="text" rows="3" dir="auto" placeholder="Write or paste some text"></textarea>
+            <button class="button button--main" type="submit"><i data-icon="up"></i>Send text</button>
+          </form>
