@@ -50,6 +50,8 @@ describe('pairing', () => {
     const { host, guest } = await pair('GHJK', 'GHJK');
     expect(host.agrees(guest.mine)).toBe(true);
     expect(guest.agrees(host.mine)).toBe(true);
+    expect(host.compare).toMatch(/^\d{6}$/);
+    expect(guest.compare).toBe(host.compare);
     for (const route of ['direct', 'relay'] as const) {
       expect(await guest.keys[route].opener.open(await host.keys[route].sealer.seal(utf8('to guest')))).toEqual(utf8('to guest'));
       expect(await host.keys[route].opener.open(await guest.keys[route].sealer.seal(utf8('to host')))).toEqual(utf8('to host'));

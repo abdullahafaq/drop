@@ -17,12 +17,12 @@ export class Queue {
 }
 
 export class Sealer {
-  #sent = 0;
+  #sent = 0n;
   readonly #key: CryptoKey;
   constructor(key: CryptoKey) { this.#key = key; }
   async seal(plain: Bytes): Promise<Bytes> {
     const counter = new Uint8Array(COUNTER);
-    new DataView(counter.buffer).setBigUint64(0, BigInt(++this.#sent));
+    new DataView(counter.buffer).setBigUint64(0, ++this.#sent);
     const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonceOf(counter) }, this.#key, plain);
     return concat(counter, new Uint8Array(sealed));
   }

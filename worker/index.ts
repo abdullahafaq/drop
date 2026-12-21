@@ -20,7 +20,7 @@ const fail = (error: string, status: number) => json({ error }, status);
 /** Only our own page may open or join rooms. */
 function sameSite(request: Request, url: URL): boolean {
   const origin = request.headers.get('Origin');
-  return !!origin && URL.canParse(origin) && new URL(origin).host === url.host;
+  return !!origin && URL.canParse(origin) && new URL(origin).origin === url.origin;
 }
 
 async function openRoom(request: Request, env: Env): Promise<Response> {
@@ -55,7 +55,7 @@ export default {
     }
     if (action !== 'ws' || !isRoomName(name)) return fail('not-found', 404);
     if (request.headers.get('Upgrade') !== 'websocket') return fail('upgrade', 426);
-    if (!request.headers.get('Sec-WebSocket-Protocol')?.startsWith(PROTOCOL)) return fail('protocol', 400);
+    if (request.headers.get('Sec-WebSocket-Protocol')?.split(',')[0]?.trim() !== PROTOCOL) return fail('protocol', 400);
     if (!(await env.JOIN_LIMIT.limit(visitor)).success) return fail('slow-down', 429);
     try { return await env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(request); } catch (error) {
       // The page tries again by itself.

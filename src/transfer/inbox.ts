@@ -7,7 +7,7 @@ import type { BundleInfo, Chunk, FileInfo, Message } from './protocol.ts';
 export type InState = 'offered' | 'queued' | 'receiving' | 'checking' | 'verified' | 'failed';
 export type Problem = 'mismatch' | 'gone' | 'full';
 export interface InFile { info: FileInfo; state: InState; at: number; written: number; sha256: string | null; blob: Blob | null }
-export interface InBundle { info: BundleInfo; files: InFile[]; at: number; problem: Problem | null }
+export interface InBundle { info: BundleInfo; files: InFile[]; at: number; problem: Problem | null; unsaved?: boolean }
 export interface InNote { id: number; text: string; at: number }
 
 /** `key` is the file's name in the store: a fresh one for every try, so leftovers of an earlier one can't mix in. */
@@ -33,6 +33,15 @@ export class Inbox {
   }
 
   get busy(): boolean { return this.#active.size > 0 || this.#queue.length > 0; }
+
+  /** Bytes of everything that's here or on its way, and how much of that still has to arrive. */
+  get space(): { held: number; owed: number } {
+    let [held, owed] = [0, 0];
+    for (const { files } of this.bundles.values()) {
+      for (const f of files) if (f.state !== 'offered' && f.state !== 'failed') { held += f.info.size; if (f.state !== 'verified') owed += f.info.size - f.written; }
+    }
+    return { held, owed };
+  }
 
   download(id: number): void {
     const bundle = this.bundles.get(id);

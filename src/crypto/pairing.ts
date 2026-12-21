@@ -41,8 +41,10 @@ async function derive(shared: Bytes, me: Role) {
     crypto.subtle.deriveKey(from(`${route} ${sender}`), root, { name: 'AES-GCM', length: 256 }, false, [sender === me ? 'encrypt' : 'decrypt']);
   const them: Role = me === 'host' ? 'guest' : 'host';
   const pair = async (route: Route) => ({ sealer: new Sealer(await key(route, me)), opener: new Opener(await key(route, them)) });
-  const [mine, theirs, direct, relay] = await Promise.all([tag(me), tag(them), pair('direct'), pair('relay')]);
-  return { mine: toBase64Url(mine), agrees: (given: string) => same(fromBase64Url(given), theirs), keys: { direct, relay } satisfies Keys };
+  // Six digits both people can read out, to see for themselves that nobody is in between.
+  const digits = async () => String(new DataView(await crypto.subtle.deriveBits(from('compare'), root, 64)).getBigUint64(0) % 1_000_000n).padStart(6, '0');
+  const [mine, theirs, direct, relay, compare] = await Promise.all([tag(me), tag(them), pair('direct'), pair('relay'), digits()]);
+  return { compare, mine: toBase64Url(mine), agrees: (given: string) => same(fromBase64Url(given), theirs), keys: { direct, relay } satisfies Keys };
 }
 export type Derived = Awaited<ReturnType<typeof derive>>;
 

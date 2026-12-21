@@ -53,14 +53,16 @@ test('a file goes over a direct connection and arrives byte for byte', async ({ 
   await host.locator('#files').setInputFiles(file('Holiday film.mp4', data)); // adding a file makes the link
   const link = await linkOf(host);
   const guest = await device(browser, { path: link });
-  await Promise.all([connected(host, 'Connected directly, encrypted'), connected(guest, 'Connected directly, encrypted')]);
+  await Promise.all([connected(host, 'Connected directly'), connected(guest, 'Connected directly')]);
   expect(guest.url()).not.toContain('#');
   const got = await fetchFile(guest, 'Holiday film.mp4');
   expect(got.name).toBe('Holiday film.mp4');
   expect(sha(got.data)).toBe(sha(data));
   await guest.getByText('Verified with SHA-256').click();
   await expect(guest.locator('.proof code')).toHaveText(sha(data));
-  await expect(host.getByText('arrived and verified')).toBeVisible();
+  await expect(host.getByText(', arrived')).toBeVisible();
+  await host.getByText('Verified with SHA-256').click();
+  await expect(host.locator('.proof code')).toHaveText(sha(data));
 });
 
 test('without a direct connection it goes through the server, which only sees sealed data', async ({ browser }) => {
@@ -70,7 +72,7 @@ test('without a direct connection it goes through the server, which only sees se
   await create(host);
   const link = await linkOf(host);
   const guest = await device(browser, { relay: true, path: link });
-  await connected(guest, 'Connected through our server, encrypted');
+  await connected(guest, 'Connected through our server');
   const data = Buffer.concat([Buffer.from('FINDME-CONTENT'), randomBytes(6_000_000)]);
   await host.locator('#files').setInputFiles(file('FINDME-NAME.bin', data));
   const got = await fetchFile(guest, 'FINDME-NAME.bin');
@@ -83,7 +85,7 @@ test('without a direct connection it goes through the server, which only sees se
 
 test('a transfer survives losing its direct connection', async ({ browser }) => {
   const { host, guest } = await pair(browser);
-  await connected(guest, 'Connected directly, encrypted');
+  await connected(guest, 'Connected directly');
   const data = randomBytes(45_000_000);
   await host.locator('#files').setInputFiles(file('big.bin', data));
   const got = fetchFile(guest, 'big.bin');
@@ -150,8 +152,62 @@ test('a third device is turned away, and reloading either page reconnects', asyn
   await guest.close();
   await expect(host.getByRole('status')).toHaveText('They\'re offline');
   await host.getByRole('button', { name: 'Disconnect' }).click();
-  await expect(host.getByText('Disconnected')).toBeVisible();
+  await expect(host.getByText('Disconnected', { exact: true })).toBeVisible();
   await expect((await device(browser, { path: link })).getByText('That link has expired')).toBeVisible();
+});
+
+test('both devices show the same number, and either can disconnect', async ({ browser }) => {
+  for (const who of ['host', 'guest'] as const) {
+    const pages = await pair(browser);
+    const numbers = await Promise.all([pages.host, pages.guest].map(async (page) => {
+      await page.getByRole('button', { name: 'End-to-end encrypted' }).click();
+      return page.locator('#digits').textContent();
+    }));
+    expect(numbers[0]).toMatch(/^\d{3} \d{3}$/);
+    expect(numbers[1]).toBe(numbers[0]);
+    await pages[who].getByRole('button', { name: 'Disconnect' }).click();
+    for (const page of [pages.host, pages.guest]) await expect(page.getByText('Disconnected', { exact: true })).toBeVisible();
+  }
+});
+
+test('somebody without the secret can\'t end a room or get extra guesses', async ({ browser }) => {
+  const host = await device(browser);
+  await create(host);
+  const code = (await host.locator('.code').textContent())!;
+  const stranger = await device(browser);
+  const said = await stranger.evaluate((room) => new Promise<string[]>((resolve) => {
+    const heard: string[] = [];
+    const ws = new WebSocket(`${location.origin.replace('http', 'ws')}/api/rooms/${room}/ws`, ['drop.v1', 'x'.repeat(22), 'y'.repeat(22)]);
+    // A real public share, sent four times: only the first may be answered.
+    const hello = { t: 'hs', d: { s: 'hello', how: 'code', nonce: 'A'.repeat(22), y: '1rrEgPLDhsOU78fEetuZJdzSYwtk8kDFD40O7EgrkVc' } };
+    ws.onmessage = ({ data }) => { heard.push(JSON.parse(data as string).t as string); };
+    ws.onopen = () => { ws.send('{"t":"end"}'); };
+    setTimeout(() => { for (let i = 0; i < 4; i++) ws.send(JSON.stringify(hello)); }, 300);
+    setTimeout(() => { ws.close(); resolve(heard); }, 1500);
+  }), code.slice(0, 4));
+  expect(said.filter((t) => t === 'hs')).toHaveLength(1);
+  await expect(host.locator('.code')).toHaveText(code);
+  // Wrong tries still count after the host reloads the page.
+  const wrong = code.slice(0, -1) + (code.endsWith('B') ? 'C' : 'B');
+  for (let i = 0; i < 3; i++) {
+    const page = await device(browser);
+    await page.getByRole('button', { name: 'Receive' }).click();
+    await page.getByLabel('Enter the code').fill(wrong);
+    await expect(page.getByText(/isn't right|switched off/)).toBeVisible();
+    if (i === 1) { await host.reload(); await expect(host.getByRole('status')).toHaveText('Waiting for the other device'); }
+  }
+  await expect(host.getByText('The link still works')).toBeVisible();
+});
+
+test('several files can be downloaded at once, and nothing is added after the end', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  await host.locator('#files').setInputFiles([file('a.txt', Buffer.from('a')), file('b.txt', Buffer.from('b'))]);
+  await guest.getByRole('button', { name: 'Download all' }).click();
+  await expect(guest.getByText('Verified with SHA-256')).toHaveCount(2);
+  await host.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(host.getByText('Disconnected', { exact: true })).toBeVisible();
+  await host.locator('#files').setInputFiles(file('late.txt', Buffer.from('late')));
+  await expect(host.getByText('late.txt')).toHaveCount(0);
 });
 
 test('a hiccup on the server doesn\'t stop a link from being made', async ({ browser }) => {

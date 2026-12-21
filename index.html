@@ -52,9 +52,18 @@
 
           <header class="link">
             <div class="wire" aria-hidden="true"><span class="node" id="me"></span><span class="wire__line"></span><span class="node"><i data-icon="other"></i></span></div>
-            <p class="status" id="status" role="status"></p>
-            <button class="icon-button" type="button" id="end" aria-label="Disconnect" title="Disconnect"><i data-icon="close"></i></button>
+            <div class="link__text">
+              <p class="status" id="status" role="status"></p>
+              <button class="chip" type="button" id="secure" aria-expanded="false" aria-controls="security"><i data-icon="lock"></i>End-to-end encrypted<i data-icon="chevron"></i></button>
+            </div>
+            <button class="button button--small" type="button" id="end"><i data-icon="unplug"></i><span id="end-label">Disconnect</span></button>
           </header>
+
+          <section class="security" id="security" aria-label="How this connection is protected" hidden>
+            <div><i data-icon="lock"></i><p><b>Only these two devices have the key</b>Everything is sealed with AES-256 before it leaves this one. To be sure nobody is in between, check that both show the same number:</p><output class="digits" id="digits"></output></div>
+            <div><i data-icon="route"></i><p><b id="route-title"></b><span id="route-text"></span></p></div>
+            <div><i data-icon="shield"></i><p><b>Every file is compared</b>Both devices work out its SHA-256 fingerprint, and it's only saved if the two are identical. You'll find it under each file once it has arrived.</p></div>
+          </section>
 
           <div class="stage" id="stage"></div>
 
@@ -76,7 +85,7 @@
             <button class="button button--main" type="submit"><i data-icon="up"></i>Send text</button>
           </form>
 
-          <section class="list" aria-labelledby="received-title"><h2 id="received-title">Sent to you</h2><ol id="received"></ol></section>
+          <section class="list" aria-labelledby="received-title"><header><h2 id="received-title">Sent to you</h2><button class="button button--small" type="button" id="all" hidden><i data-icon="download"></i>Download all</button></header><ol id="received"></ol></section>
           <section class="list" aria-labelledby="sent-title"><h2 id="sent-title">From you</h2><ol id="sent"></ol></section>
         </div>
       </div>

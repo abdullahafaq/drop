@@ -23,7 +23,7 @@ export function receive(o: { create: () => void; join: (typed: string) => boolea
   const length = ROOM.nameLength + ROOM.secretLength;
   const input = h('input', { id: 'code', class: 'cells__input', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, enterKeyHint: 'go', aria: { describedby: 'code-help' } });
   const boxes = Array.from({ length }, () => h('span', { class: 'cell' }));
-  const help = h('p', { class: 'hint', id: 'code-help' }, 'The eight letters shown on the other device');
+  const help = h('p', { class: 'hint', id: 'code-help', aria: { live: 'polite' } }, 'The eight letters shown on the other device');
   const lettersIn = () => input.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, length);
   const paint = () => {
     const letters = lettersIn();
@@ -64,7 +64,7 @@ export function waiting(o: { link: string; code: string | null }): HTMLElement {
       h('p', { class: 'hint' }, 'Scan the code with its camera, or send the link.'),
       h('div', { class: 'row' }, copyButton('Copy link', () => o.link, 'button button--main'), share),
       o.code ? h('div', { class: 'spoken' }, h('p', { class: 'hint' }, 'Or type this at ', h('b', {}, location.host)),
-        h('p', { class: 'cells code' }, ...split([...o.code.replace('-', '')].map((c) => h('span', { class: 'cell' }, c)))))
+        h('div', { class: 'cells' }, h('p', { class: 'cells code' }, ...split([...o.code.replace('-', '')].map((c) => h('span', { class: 'cell' }, c)))), copyButton('Copy code', () => o.code ?? '', 'icon-button')))
         : h('p', { class: 'hint' }, 'The short code was switched off after three wrong tries. The link still works.')));
 }
 /** Our mark, on the same 64×64 grid as public/icon.svg. */

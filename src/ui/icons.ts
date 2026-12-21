@@ -1,13 +1,13 @@
 // Every icon on the page, from Lucide (https://lucide.dev, ISC license).
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, Clock, CodeXml, Copy, createElement, Download, File, FileArchive, FileCode, FileText, Files, Film, Folder,
-  Image, Laptop, Link, Lock, Monitor, MonitorSmartphone, Moon, Music, RotateCw, Share2, ShieldCheck, Smartphone, Sun, TriangleAlert, Type, Unplug, Upload, WifiOff, X,
+  Image, Laptop, Link, Lock, Monitor, MonitorSmartphone, Moon, Music, RotateCw, Route, Share2, ShieldCheck, Smartphone, Sun, TriangleAlert, Type, Unplug, Upload, WifiOff, X,
 } from 'lucide';
 
 const ICONS = {
   up: ArrowUp, down: ArrowDown, check: Check, chevron: ChevronDown, clock: Clock, code: CodeXml, copy: Copy, download: Download, file: File, archive: FileArchive,
   source: FileCode, document: FileText, files: Files, film: Film, folder: Folder, image: Image, laptop: Laptop, link: Link, lock: Lock, monitor: Monitor, other: MonitorSmartphone,
-  moon: Moon, music: Music, again: RotateCw, share: Share2, shield: ShieldCheck, phone: Smartphone, sun: Sun, warning: TriangleAlert, text: Type, unplug: Unplug, upload: Upload, offline: WifiOff, close: X,
+  route: Route, moon: Moon, music: Music, again: RotateCw, share: Share2, shield: ShieldCheck, phone: Smartphone, sun: Sun, warning: TriangleAlert, text: Type, unplug: Unplug, upload: Upload, offline: WifiOff, close: X,
 };
 export type IconName = keyof typeof ICONS;
 

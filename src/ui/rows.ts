@@ -25,6 +25,25 @@ export class Rows<T extends object> {
   }
 }
 
+/** What's under a file: first how it will be checked, then the proof, the same on both devices. */
+function fingerprint(folder: boolean, files: () => { path: string; sha256: string | null }[]) {
+  const before = h('p', { class: 'check' }, icon('shield'), 'SHA-256 is checked on arrival');
+  before.dataset['tip'] = 'Both devices work out the file\'s fingerprint. It\'s only saved if they\'re identical.';
+  const proof = h('details', { class: 'proof', hidden: true }, h('summary', {}, icon('shield'), 'Verified with SHA-256', icon('chevron')));
+  return {
+    parts: [before, proof],
+    show(verified: boolean) {
+      before.hidden = verified;
+      if (!verified || !proof.hidden) return;
+      proof.hidden = false;
+      const list = files();
+      proof.append(
+        h('p', {}, 'Identical on both devices, down to the last bit.'),
+        h('ul', {}, ...list.slice(0, 500).map((f) => h('li', {}, folder && h('span', {}, f.path), h('code', {}, f.sha256 ?? ''), copyButton('Copy SHA-256', () => f.sha256 ?? '', 'icon-button')))),
+      );
+    },
+  };
+}
 function frame(name: string, kind: IconName) {
   const title = h('p', { class: 'item__name', title: name }, name);
   const note = h('p', { class: 'item__note' });
@@ -42,11 +61,13 @@ export function noteRow(note: OutNote | InNote): Row {
   return { element: h('li', { class: 'item item--note' }, h('span', { class: 'tile' }, icon('text')), text, h('div', { class: 'item__actions' }, copyButton('Copy', () => note.text, 'button button--small'))), update() {} };
 }
 
-export function sentRow(bundle: OutBundle, o: { connected: () => boolean; withdraw: () => void }): Row {
+export function sentRow(bundle: OutBundle, o: { state: () => 'connected' | 'waiting' | 'ended'; withdraw: () => void }): Row {
   const { element, note, actions, progress } = frame(bundle.info.name, iconFor(bundle));
   const remove = button('Remove', 'close', o.withdraw, { look: 'icon', about: bundle.info.name });
   const arrived = h('span', { class: 'seal', title: 'Arrived and verified' }, icon('check'));
   actions.append(remove, arrived);
+  const check = fingerprint(bundle.info.folder, () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
+  element.append(...check.parts);
   const speed = new Speed();
   return {
     element,
@@ -60,10 +81,11 @@ export function sentRow(bundle: OutBundle, o: { connected: () => boolean; withdr
       progress.value = bundle.info.size ? at / bundle.info.size : 0;
       remove.hidden = saved;
       arrived.hidden = !saved;
+      check.show(saved);
       setText(note, bundle.files.some((f) => f.failed) ? 'Couldn\'t be read. Was it moved or changed?'
-        : saved ? `${contents(bundle)}, arrived and verified`
+        : saved ? `${contents(bundle)}, arrived`
         : moving ? moved(at, bundle.info.size, rate)
-        : `${contents(bundle)}, ${o.connected() ? 'waiting for them to download it' : 'ready to send'}`);
+        : `${contents(bundle)}, ${{ connected: 'waiting for them to download it', waiting: 'ready to send', ended: 'not sent' }[o.state()]}`);
     },
   };
 }
@@ -84,8 +106,8 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; cancel:
   const save = button('Save again', 'download', o.save, { about: name });
   const share = o.share && button('Save to phone', 'share', o.share, { look: 'main', about: name });
   actions.append(...[get, stop, share, save].filter((b) => b !== null));
-  const proof = h('details', { class: 'proof', hidden: true }, h('summary', {}, icon('shield'), 'Verified with SHA-256'));
-  element.append(proof);
+  const check = fingerprint(bundle.info.folder, () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
+  element.append(...check.parts);
   const speed = new Speed();
   return {
     element,
@@ -104,11 +126,8 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; cancel:
       if (share) share.hidden = !verified;
       progress.hidden = !moving;
       progress.value = bundle.info.size ? at / bundle.info.size : 0;
-      setText(note, verified ? contents(bundle) : bundle.problem ? PROBLEMS[bundle.problem] : moving ? moved(at, bundle.info.size, rate) : contents(bundle));
-      if (verified && proof.hidden) {
-        proof.hidden = false;
-        proof.append(h('ul', {}, ...bundle.files.slice(0, 500).map((f) => h('li', {}, bundle.info.folder && h('span', {}, f.info.path), h('code', {}, f.sha256 ?? '')))));
-      }
+      setText(note, bundle.unsaved ? 'Couldn\'t be saved. Is there enough free space?' : verified ? contents(bundle) : bundle.problem ? PROBLEMS[bundle.problem] : moving ? moved(at, bundle.info.size, rate) : contents(bundle));
+      check.show(verified);
     },
   };
 }

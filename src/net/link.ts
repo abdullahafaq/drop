@@ -13,7 +13,7 @@ import { Signal } from './signal.ts';
 
 /** What this tab needs to get back into its room after a reload. */
 export type Seat =
-  | { role: 'host'; room: string; key: string; link: string; code: string }
+  | { role: 'host'; room: string; key: string; link: string; code: string; tries?: number }
   | { role: 'guest'; room: string; key: string; secret: string; how: 'link' | 'code' };
 
 export type Phase = 'connecting' | 'waiting' | 'pairing' | 'paired' | 'away';
@@ -28,11 +28,14 @@ export interface LinkEvents {
   /** Which way messages go. `null` while a direct connection may still work out. */
   route(route: Route | null): void;
   message(plain: Bytes): void;
+  /** The seat changed and has to be kept again. */
+  seat(seat: Seat): void;
   ended(why: Ending): void;
 }
 
 /** First byte of every sealed message. */
-const KIND = { app: 0, direct: 1 } as const;
+const KIND = { app: 0, direct: 1, bye: 2 } as const;
+const BYE_WITHIN = 800;
 const ANSWER_WITHIN = 20_000;
 const RELAY_BUFFER = 1024 ** 2;
 
@@ -41,6 +44,8 @@ export class Link {
   phase: Phase = 'connecting';
   /** True once the server won't pass on any more for this room. */
   spent = false;
+  /** The same six digits on both devices, while they're paired. */
+  compare = '';
   #keys: Keys | null = null;
   #peer: string | null = null;
   /** Whether the other device is connected to the server right now. */
@@ -48,7 +53,6 @@ export class Link {
   #keysFor: string | null = null;
   #direct: Direct | null = null;
   #directBy = 0;
-  #tries = 0;
   #pending: Derived | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #hello: ReturnType<typeof startAsGuest> | null = null;
@@ -74,6 +78,9 @@ export class Link {
 
   /** False after too many wrong short codes. */
   get codeWorks(): boolean { return this.#tries < ROOM.codeTries; }
+  /** Kept with the seat, so reloading the page doesn't give anybody new guesses. */
+  get #tries(): number { return this.#seat.role === 'host' ? this.#seat.tries ?? 0 : 0; }
+  set #tries(tries: number) { if (this.#seat.role === 'host') { this.#seat.tries = tries; this.#on.seat(this.#seat); } }
   get route(): Route { return this.#direct?.open ? 'direct' : 'relay'; }
 
   /** Sends a sealed message. False means it can't have arrived; after a `reset` everything is agreed again. */
@@ -94,7 +101,13 @@ export class Link {
   }
 
   /** Ends the room for both devices. */
-  end(): void { this.#signal.send({ t: 'end' }); this.#end('ended'); }
+  end(): void {
+    if (this.role === 'host') { this.#signal.send({ t: 'end' }); this.#end('ended'); return; }
+    // The server can't tell whether a guest knows the secret, so a guest asks the host, sealed.
+    const late = new Promise((resolve) => { setTimeout(resolve, BYE_WITHIN); });
+    const bye = this.phase === 'paired' ? this.#send(KIND.bye, new Uint8Array(), 'relay') : null;
+    void Promise.race([bye, late]).finally(() => this.#end('ended'));
+  }
 
   /** The page is closing. Says so at once, so the other side doesn't have to work it out. */
   leave(): void {
@@ -117,7 +130,12 @@ export class Link {
     switch (m.t) {
       case 'hi': if (m.peer) this.#met(m.peer); else this.#setPhase(this.#keys ? 'away' : 'waiting'); break;
       case 'peer': this.#met(m.instance); break;
-      case 'away': this.#present = false; if (!this.#direct?.open) this.#setPhase(this.#keys ? 'away' : 'waiting'); break;
+      case 'away':
+        this.#present = false;
+        // Left before proving it knew the secret, so its place isn't kept for it.
+        if (this.role === 'host' && this.phase === 'pairing') this.#fumble();
+        if (!this.#direct?.open) this.#setPhase(this.#keys ? 'away' : 'waiting');
+        break;
       case 'spent': if (!this.spent) { this.spent = true; this.#on.reset(); } break;
       case 'hs': await (this.role === 'host' ? this.#asHost(m.d) : this.#asGuest(m.d)); break;
       default:
@@ -161,6 +179,7 @@ export class Link {
   async #asHost(d: Handshake) {
     if (this.#seat.role !== 'host' || this.phase !== 'pairing') return;
     if (d.s === 'hello') {
+      if (this.#pending) return; // one try per connection
       if (d.how !== 'link' && d.how !== 'code') return;
       if (d.how === 'code' && !this.codeWorks) {
         this.#signal.send({ t: 'hs', d: { s: 'no', why: 'code-off' } });
@@ -180,7 +199,7 @@ export class Link {
       }
       this.#signal.send({ t: 'hs', d: { s: 'welcome', tag: this.#pending.mine } });
       this.#tries = 0;
-      this.#paired(this.#pending.keys);
+      this.#paired(this.#pending);
     }
   }
 
@@ -193,14 +212,15 @@ export class Link {
       this.#signal.send({ t: 'hs', d: { s: 'confirm', tag: this.#pending.mine } });
     } else if (d.s === 'welcome' && this.#pending) {
       if (!this.#pending.agrees(d.tag)) { this.#end('wrong'); return; }
-      this.#paired(this.#pending.keys);
+      this.#paired(this.#pending);
     }
   }
 
-  #paired(keys: Keys) {
+  #paired({ keys, compare }: Derived) {
     clearTimeout(this.#timer);
     this.#pending = null;
     this.#keys = keys;
+    this.compare = compare;
     this.#keysFor = this.#peer;
     this.#on.paired();
     this.#setPhase('paired');
@@ -253,6 +273,7 @@ export class Link {
       if (keys !== this.#keys || this.#stopped) return;
       const plain = inner.subarray(1);
       if (inner[0] === KIND.app) this.#on.message(plain);
+      else if (inner[0] === KIND.bye && this.role === 'host') this.end();
       else if (inner[0] === KIND.direct && route === 'relay') {
         await this.#direct?.hear(JSON.parse(text(plain)) as DirectMessage).catch(() => { /* the relay keeps working */ });
       }

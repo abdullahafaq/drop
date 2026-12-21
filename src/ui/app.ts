@@ -62,7 +62,7 @@ export class App {
     const connected = () => this.#view === 'paired';
     this.#sent = new Rows(byId('sent'), (item) => {
       const bundle = [...this.#outbox.bundles.values()].find((b) => b === item);
-      return bundle ? sentRow(bundle, { connected, withdraw: () => this.#outbox.withdraw(bundle.info.id) }) : noteRow([...this.#outbox.notes.values()].find((n) => n === item)!);
+      return bundle ? sentRow(bundle, { state: () => (this.#view === 'paired' ? 'connected' : this.#view === 'ended' ? 'ended' : 'waiting'), withdraw: () => this.#outbox.withdraw(bundle.info.id) }) : noteRow([...this.#outbox.notes.values()].find((n) => n === item)!);
     });
     this.#received = new Rows(byId('received'), (item) => {
       const b = [...this.#inbox.bundles.values()].find((x) => x === item);
@@ -99,7 +99,7 @@ export class App {
   #join({ room, secret, how }: Invite) { this.#connect({ role: 'guest', room, key: token(), secret, how }); }
   #connect(seat: Seat) {
     this.#seat = seat;
-    try { sessionStorage.setItem(SEAT, JSON.stringify(seat)); } catch { /* a reload will need the link again */ }
+    this.#keep(seat);
     this.#show('connecting');
     this.#link = new Link(seat, {
       phase: (phase) => { this.#show(phase); if (phase === 'paired') this.#pond.splash(); this.#showNews(phase); },
@@ -111,8 +111,10 @@ export class App {
         if (m.t === 'want' || m.t === 'got' || m.t === 'have') this.#outbox.hear(m); else this.#inbox.hear(m);
       },
       ended: (why) => this.#end(why),
+      seat: (seat) => this.#keep(seat),
     });
   }
+  #keep(seat: Seat) { try { sessionStorage.setItem(SEAT, JSON.stringify(seat)); } catch { /* a reload will need the link again */ } }
   #end(why: Ending) {
     try { sessionStorage.removeItem(SEAT); } catch { /* wasn't kept */ }
     this.#ending = why;
@@ -130,6 +132,7 @@ export class App {
   // ---------------------------------------------------------------- sending and saving
 
   #add(picks: Pick[]) {
+    if (this.#view === 'ended') return; // there's nobody left to send to
     for (const p of picks) if (p.files.length) this.#outbox.add(p.name, p.folder, p.files);
     if (picks.length) { this.#pond.splash(); void this.#open(); }
   }
@@ -138,12 +141,20 @@ export class App {
     else { this.#outbox.say(text); void this.#open(); }
   }
   async #download(bundle: InBundle) {
-    const room = (await this.#store.ready) ? await DiskStore.room() : MEMORY_LIMIT;
+    const onDisk = await this.#store.ready;
+    const { held, owed } = this.#inbox.space;
+    // Everything already here or on its way counts too, not just this one.
+    const room = onDisk ? (await DiskStore.room()) - owed : MEMORY_LIMIT - held;
     if (bundle.info.size > room) { bundle.problem = 'full'; this.#draw(); return; }
     this.#inbox.download(bundle.info.id);
   }
   async #save(bundle: InBundle) {
-    try { await save(bundle); this.#unsaved.delete(bundle); } catch (error) { console.error('Couldn\'t save.', error); }
+    try {
+      await save(bundle, (stream) => this.#store.collect(stream));
+      this.#unsaved.delete(bundle);
+      bundle.unsaved = false;
+    } catch (error) { bundle.unsaved = true; console.error('Couldn\'t save.', error); }
+    this.#draw();
   }
   async #share(bundle: InBundle) {
     const files = shareable(bundle);
@@ -187,7 +198,7 @@ export class App {
 
     let over = 0;
     const holds = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-    const hover = (n: number) => { over = Math.max(0, n); document.documentElement.toggleAttribute('data-over', over > 0); };
+    const hover = (n: number) => { over = this.#view === 'ended' ? 0 : Math.max(0, n); document.documentElement.toggleAttribute('data-over', over > 0); };
     addEventListener('dragenter', (e) => { if (holds(e)) hover(over + 1); });
     addEventListener('dragleave', (e) => { if (holds(e)) hover(over - 1); });
     addEventListener('dragover', (e) => { if (holds(e)) e.preventDefault(); });
@@ -203,6 +214,10 @@ export class App {
       this.#add(fromFiles(e.clipboardData.files));
     });
 
+    const secure = byId('secure');
+    secure.addEventListener('click', () => { const panel = byId('security'); panel.hidden = !panel.hidden; secure.setAttribute('aria-expanded', String(!panel.hidden)); });
+    byId('all').addEventListener('click', () => { for (const b of this.#waitingBundles) void this.#download(b); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.#draw(); });
     byId('end').addEventListener('click', () => { if (!this.#busy || confirm('Files are still on their way. Disconnect anyway?')) this.#link?.end(); });
     addEventListener('beforeunload', (e) => { if (this.#busy || this.#unsaved.size) e.preventDefault(); });
     addEventListener('pagehide', () => this.#link?.leave());
@@ -224,6 +239,16 @@ export class App {
     root.dataset['phase'] = this.#view;
     root.toggleAttribute('data-moving', this.#busy);
     setText(byId('status'), this.#status());
+    const paired = this.#view === 'paired';
+    byId('secure').hidden = !paired;
+    if (!paired) { byId('security').hidden = true; byId('secure').setAttribute('aria-expanded', 'false'); }
+    setText(byId('digits'), (this.#link?.compare ?? '').replace(/(...)(...)/, '$1 $2'));
+    const relayed = this.#route === 'relay';
+    setText(byId('route-title'), relayed ? 'Files pass through our server, sealed' : this.#route === null ? 'Looking for a direct route' : 'Files go straight between the devices');
+    setText(byId('route-text'), relayed ? 'These networks don\'t allow a direct connection. Our server can\'t read what it passes on, and keeps none of it.' : this.#route === null ? 'If there is none, sealed data passes through our server.' : 'They don\'t pass through our server at all.');
+    byId('all').hidden = !paired || this.#waitingBundles.length < 2;
+    setText(byId('end-label'), this.#view === 'waiting' ? 'Cancel' : 'Disconnect');
+    this.#nameTab();
     byId('end').hidden = !['waiting', 'pairing', 'paired', 'away'].includes(this.#view);
     this.#drawStage();
     const byTime = (a: { at: number }, b: { at: number }) => a.at - b.at;
@@ -231,6 +256,20 @@ export class App {
     this.#received.show([...this.#inbox.bundles.values(), ...this.#inbox.notes.values()].toSorted(byTime));
     this.#stayAwake(this.#busy);
   }
+  /** What the other side offers and nobody has downloaded yet. */
+  get #waitingBundles(): InBundle[] { return [...this.#inbox.bundles.values()].filter((b) => b.files.length === b.info.count && b.files.every((f) => f.state === 'offered')); }
+
+  readonly #title = document.title;
+  #moved = false;
+  /** Shows progress in the tab, for people who are doing something else meanwhile. */
+  #nameTab() {
+    let [size, at] = [0, 0];
+    for (const b of this.#inbox.bundles.values()) if (b.files.some((f) => f.state === 'receiving' || f.state === 'checking')) { size += b.info.size; at += b.files.reduce((n, f) => n + (f.state === 'verified' ? f.info.size : f.written), 0); }
+    if (this.#outbox.busy) for (const b of this.#outbox.bundles.values()) if (b.files.some((f) => f.confirmed > 0) && !b.files.every((f) => f.saved)) { size += b.info.size; at += b.files.reduce((n, f) => n + f.confirmed, 0); }
+    if (this.#busy) this.#moved = true; else if (!document.hidden) this.#moved = false;
+    document.title = this.#busy && size ? `${Math.floor((at / size) * 100)}% - Drop` : this.#moved && !this.#busy ? 'Done - Drop' : this.#title;
+  }
+
   #status(): string {
     switch (this.#view) {
       case 'idle': return '';
@@ -240,7 +279,7 @@ export class App {
       case 'pairing': return 'Checking keys';
       case 'away': return 'They\'re offline';
       case 'ended': return 'Not connected';
-      case 'paired': return this.#route === null ? 'Connected, encrypted' : this.#route === 'direct' ? 'Connected directly, encrypted' : 'Connected through our server, encrypted';
+      case 'paired': return this.#route === null ? 'Connected' : this.#route === 'direct' ? 'Connected directly' : 'Connected through our server';
     }
   }
   #drawStage() {
