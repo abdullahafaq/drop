@@ -31,7 +31,10 @@ async function openRoom(request: Request, env: Env): Promise<Response> {
   if (typeof key !== 'string' || !isToken(key)) return fail('key', 400);
   for (let attempt = 0; attempt < 8; attempt++) {
     const room = randomLetters(ROOM.nameLength);
-    if (await env.ROOMS.get(env.ROOMS.idFromName(room)).open(key)) return json({ room });
+    // A room can fail to start, for example during a deploy. The next one usually works.
+    try {
+      if (await env.ROOMS.get(env.ROOMS.idFromName(room)).open(key)) return json({ room });
+    } catch (error) { console.error('A room didn\'t open.', error); }
   }
   return fail('busy', 503);
 }
@@ -54,6 +57,10 @@ export default {
     if (request.headers.get('Upgrade') !== 'websocket') return fail('upgrade', 426);
     if (!request.headers.get('Sec-WebSocket-Protocol')?.startsWith(PROTOCOL)) return fail('protocol', 400);
     if (!(await env.JOIN_LIMIT.limit(visitor)).success) return fail('slow-down', 429);
-    return env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(request);
+    try { return await env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(request); } catch (error) {
+      // The page tries again by itself.
+      console.error('A room didn\'t answer.', error);
+      return fail('busy', 503);
+    }
   },
 } satisfies ExportedHandler<Env>;
