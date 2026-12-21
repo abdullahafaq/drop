@@ -15,7 +15,7 @@ import type { SignalEvents } from './signal.ts';
 
 /** What this tab needs to get back into its room after a reload. */
 export type Seat =
-  | { role: 'host'; room: string; key: string; link: string; code: string; tries?: number; group?: boolean }
+  | { role: 'host'; room: string; key: string; link: string; code: string; tries?: number; group?: boolean; locked?: boolean; removed?: number[] }
   | { role: 'guest'; room: string; key: string; secret: string; how: 'link' | 'code'; group?: boolean };
 export type HostSeat = Extract<Seat, { role: 'host' }>;
 
@@ -226,7 +226,7 @@ export class Link {
     clearTimeout(this.#timer);
     this.#pending = null;
     this.#settle(false);
-    this.#signal.send({ t: 'reject' });
+    this.#signal.send({ t: 'reject', ...(this.#peer && { instance: this.#peer }) });
     this.#setPhase('waiting');
   }
 
@@ -242,6 +242,8 @@ export class Link {
       }
       const { answer, derived } = await answerAsHost(this.#seat.room, d.how === 'link' ? this.#seat.link : this.#seat.code, d);
       this.#pending = derived;
+      // Too late: the time to answer ran out meanwhile, and nobody has used up a try.
+      if (this.phase !== 'pairing' || this.#stopped) return;
       if (d.how === 'code') {
         const allowed = await this.#guesses.take();
         // In a group this can take a moment, and the guest may be gone by now.

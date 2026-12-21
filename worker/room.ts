@@ -8,11 +8,12 @@ import { isToken, PARTINGS, PROTOCOL } from '../src/shared/signal.ts';
 import type { Final, FromServer, Parting, Role, ToServer } from '../src/shared/signal.ts';
 import type { Env } from './index.ts';
 
-/** `left` is when a guest was last seen leaving. Its place is kept for a while after that. */
-interface Guest { id: number; key: string; left: number }
+/** `left` is when a guest was last seen leaving. Its place is kept for a while after that. `proven`, in
+ *  groups: the host has welcomed it, so it knows the secret. */
+interface Guest { id: number; key: string; left: number; proven?: boolean }
 interface Saved { host: string; opened: number; group?: boolean; locked?: boolean; guests?: Guest[]; lastId?: number }
 /** Kept with each connection. The host's `id` is 0. */
-interface Seat { role: Role; instance: string; id: number; group: boolean }
+interface Seat { role: Role; instance: string; id: number; group: boolean; proven?: boolean }
 
 /** How often the amount relayed is written down, so a restart can't reset it. */
 const NOTE_EVERY = 64 * 1024 ** 2;
@@ -53,16 +54,16 @@ export class Room extends DurableObject<Env> {
     if (!room || !isToken(key) || !isToken(instance)) return refuse('no-room');
     const group = room.group === true;
     const role: Role = key === room.host ? 'host' : 'guest';
-    let id = 0;
+    let [id, proven] = [0, false];
     if (role === 'guest') {
       const place = this.#place(room, key);
       if (typeof place === 'string') return refuse(place);
-      ({ id } = place);
+      [id, proven] = [place.id, place.proven === true];
     }
 
     this.#at(id)?.close(4000, 'replaced' satisfies Final);
     this.ctx.acceptWebSocket(ws, [tag(id)]);
-    ws.serializeAttachment({ role, instance, id, group } satisfies Seat);
+    ws.serializeAttachment({ role, instance, id, group, proven } satisfies Seat);
     await this.#save(room);
     await this.ctx.storage.setAlarm(room.opened + ROOM.hours * 60 * MINUTE);
 
@@ -111,8 +112,13 @@ export class Room extends DurableObject<Env> {
       return;
     }
     switch (message?.t) {
-      case 'hs': this.#tell(group ? this.#guest(message.to) : this.#guests()[0], { t: 'hs', d: message.d }); break;
-      case 'reject': await this.#reject(group ? message.to : undefined, group ? message.why : 'rejected'); break;
+      case 'hs': {
+        const guest = group ? this.#guest(message.to) : this.#guests()[0];
+        if (group && guest && message.d?.s === 'welcome') await this.#prove(guest);
+        this.#tell(guest, { t: 'hs', d: message.d });
+        break;
+      }
+      case 'reject': await (group ? this.#part(message.to, message.why, message.instance) : this.#reject()); break;
       case 'lock': if (group) await this.#lock(message.on === true); break;
       case 'end': await this.#end(); break;
       default:
@@ -144,7 +150,9 @@ export class Room extends DurableObject<Env> {
   }
 
   #relay(from: WebSocket, data: ArrayBuffer) {
-    const { role, id, group } = seatOf(from);
+    const { role, id, group, proven } = seatOf(from);
+    // Somebody who doesn't know the secret has nothing to send, and mustn't use up the group's allowance.
+    if (role === 'guest' && group && !proven) return;
     let to: WebSocket | undefined;
     let frame = data;
     if (role === 'host' && group) {
@@ -168,12 +176,30 @@ export class Room extends DurableObject<Env> {
     try { to.send(frame); } catch { /* it's on its way out */ }
   }
 
-  /** The host found out that a guest doesn't know the secret, or sends it away. */
-  async #reject(id: number | undefined, why: Parting = 'rejected') {
+  /** The host found out that the guest doesn't know the secret. */
+  async #reject() {
     const room = await this.ctx.storage.get<Saved>('room');
-    const guests = room?.group ? [this.#guest(id)] : this.#guests();
-    if (room) await this.#save({ ...room, guests: room.group ? (room.guests ?? []).filter((g) => g.id !== id) : [] });
-    for (const guest of guests) guest?.close(4000, (PARTINGS.includes(why) ? why : 'rejected') satisfies Final);
+    if (room) await this.#save({ ...room, guests: [] });
+    for (const guest of this.#guests()) guest.close(4000, 'rejected' satisfies Final);
+  }
+  /** The same in a group, or the host sends somebody away. */
+  async #part(id: unknown, why: Parting | undefined, instance: string | undefined) {
+    const room = await this.ctx.storage.get<Saved>('room');
+    const guest = this.#guest(id);
+    // Meant for a page that has been replaced by a newer one.
+    if (!room || (why === 'rejected' && guest && instance && seatOf(guest).instance !== instance)) return;
+    // Somebody who proved themselves before only had a bad moment, like a reload halfway: they may try again.
+    if (why === 'rejected' && room.guests?.some((g) => g.id === id && g.proven)) { guest?.close(4000, 'again'); return; }
+    await this.#save({ ...room, guests: (room.guests ?? []).filter((g) => g.id !== id) });
+    guest?.close(4000, (why && PARTINGS.includes(why) ? why : 'rejected') satisfies Final);
+  }
+  async #prove(ws: WebSocket) {
+    const seat = seatOf(ws);
+    if (seat.proven) return;
+    ws.serializeAttachment({ ...seat, proven: true } satisfies Seat);
+    const room = await this.ctx.storage.get<Saved>('room');
+    const guest = room?.guests?.find((g) => g.id === seat.id);
+    if (room && guest) { guest.proven = true; await this.#save(room); }
   }
   async #lock(on: boolean) {
     const room = await this.ctx.storage.get<Saved>('room');

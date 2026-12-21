@@ -161,7 +161,7 @@ export class GroupApp {
   #events(p: Person): LinkEvents {
     return {
       phase: (phase) => {
-        if (phase === 'paired') { this.#pond.splash(); this.#showNews(); } else if (!p.awaySince) { p.awaySince = Date.now(); setTimeout(() => this.#draw(), GRACE + 100); }
+        if (phase === 'paired') { this.#pond.splash(); this.#showNews(); } else if (!p.awaySince) { p.awaySince = Date.now(); setTimeout(() => this.#missing(p), GRACE + 100); }
         if (phase === 'paired') p.awaySince = 0;
         this.#draw();
       },
@@ -176,6 +176,11 @@ export class GroupApp {
       // A guest's connection is the only one it has. The host hears about its guests from the group.
       ended: (why) => { if (this.#host === p) this.#end(why); },
     };
+  }
+  /** Gone for longer than their place is kept. If they do come back, they ask for the rest again. */
+  #missing(p: Person) {
+    if (p !== this.#host && p.awaySince && Date.now() - p.awaySince >= GRACE) p.outbox.forget();
+    this.#draw();
   }
   #introduce(p: Person) { void p.link?.send(encode({ t: 'name', name: this.#name })); }
   #leave(p: Person) {
@@ -308,8 +313,10 @@ export class GroupApp {
     // A link opened in this same tab starts afresh.
     addEventListener('hashchange', () => { if (readLink(location.hash)) location.reload(); });
   }
-  get #busy() { return [...this.#people.values()].some((p) => !p.gone && (p.outbox.busy || p.inbox.busy)); }
-  get #paused() { return [...this.#people.values()].some((p) => p.inbox.paused); }
+  /** Whose transfers count. Somebody who closed their page halfway doesn't keep this one busy. */
+  get #active(): Person[] { return this.#host ? [this.#host] : this.#members; }
+  get #busy() { return this.#active.some((p) => p.outbox.busy || p.inbox.busy); }
+  get #paused() { return this.#active.some((p) => p.inbox.paused); }
 
   // ---------------------------------------------------------------- the page
 
@@ -442,8 +449,7 @@ export class GroupApp {
   /** Shows progress in the tab, for people who are doing something else meanwhile. */
   #nameTab() {
     let [size, at, unfinished] = [0, 0, this.#paused];
-    for (const p of this.#people.values()) {
-      if (p.gone) continue;
+    for (const p of this.#active) {
       for (const b of p.inbox.bundles.values()) {
         if (b.problem) unfinished = true;
         if (b.files.some((f) => f.state === 'receiving' || f.state === 'checking')) { size += b.info.size; at += b.files.reduce((n, f) => n + (f.state === 'verified' ? f.info.size : f.written), 0); }

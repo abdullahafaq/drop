@@ -94,6 +94,9 @@ test('a locked group lets nobody new in, but members can come back', async ({ br
   const [a, b] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Omar')]);
   await host.getByRole('switch', { name: /Lock/ }).check();
   await expect((await device(browser, { path: link })).getByText('This group is locked')).toBeVisible();
+  // Twice, the second time halfway through pairing.
+  await a.reload({ waitUntil: 'commit' });
+  await a.waitForTimeout(150);
   await a.reload();
   await connected(a);
   await host.reload();
@@ -127,17 +130,35 @@ test('several people can type the code at the same moment, and wrong ones switch
   await connected(guests[0]!);
 });
 
+test('somebody removed while the server is out of reach stays out, also after a reload', async ({ browser }) => {
+  const { host, link } = await open(browser);
+  const guest = await join(browser, link, 'Sara');
+  await host.evaluate(() => (globalThis as unknown as { cutServer: () => void }).cutServer());
+  await host.waitForTimeout(500);
+  host.on('dialog', (d) => void d.accept());
+  await host.getByRole('button', { name: 'Remove: Sara' }).click();
+  await host.reload();
+  await expect(guest.getByText(/You were removed|This group is locked/)).toBeVisible();
+  await expect(host.getByText('The group is locked')).toBeVisible();
+  await expect(host.locator('#people .item')).toHaveCount(0);
+});
+
 test('a full group turns people away', async ({ browser }) => {
   const { host, link } = await open(browser);
+  let relayed = 0;
+  host.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => { if (typeof payload !== 'string') relayed++; }));
+  await host.reload();
+  await expect(host.getByRole('status')).toHaveText('Waiting for people to join');
   const strangers = await device(browser);
   await strangers.evaluate((room) => Promise.all(Array.from({ length: 8 }, (_, i) => new Promise<void>((resolve) => {
     const ws = new WebSocket(`${location.origin.replace('http', 'ws')}/api/rooms/${room}/ws`, ['drop.v1', String(i).repeat(22), 'y'.repeat(22)]);
     ws.onmessage = () => resolve();
     // None of this is a guest's business.
-    ws.onopen = () => { for (const m of ['{"t":"end"}', '{"t":"lock","on":true}', '{"t":"reject","to":1}']) ws.send(m); };
+    ws.onopen = () => { for (const m of [new Uint8Array(100), '{"t":"end"}', '{"t":"lock","on":true}', '{"t":"reject","to":1}']) ws.send(m); };
   }))), link.split('#')[1]!.slice(0, 4));
   await expect((await device(browser, { path: link })).getByText('This group is full')).toBeVisible();
   await strangers.close();
+  expect(relayed).toBe(0); // nor can they use up what the group may send
   // Strangers never show up, and lose their places at once.
   await expect(host.locator('#people .item')).toHaveCount(0);
   await join(browser, link, 'Sara');

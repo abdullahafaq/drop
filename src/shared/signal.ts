@@ -17,7 +17,7 @@ export const PARTINGS = ['rejected', 'removed', 'ended'] as const;
 export type Parting = (typeof PARTINGS)[number];
 
 /** `to` and everything after it is only for the host of a group. */
-export type ToServer = { t: 'hs'; d: Handshake; to?: number } | { t: 'reject'; to?: number; why?: Parting } | { t: 'end' } | { t: 'lock'; on: boolean };
+export type ToServer = { t: 'hs'; d: Handshake; to?: number } | { t: 'reject'; to?: number; why?: Parting; instance?: string } | { t: 'end' } | { t: 'lock'; on: boolean };
 
 export type FromServer =
   | { t: 'hi'; peer: string | null; relayed: number; group?: boolean; guests?: { id: number; instance: string }[]; locked?: boolean }

@@ -45,8 +45,6 @@ export class SharedGuesses implements Guesses {
 }
 
 export class Group {
-  /** Nobody new can join. */
-  locked = false;
   /** Whether the server can be reached. */
   online = false;
   /** Bytes the whole room has sent through the server. */
@@ -56,9 +54,8 @@ export class Group {
   readonly #signal: Signal;
   readonly #guesses: SharedGuesses;
   readonly #links = new Map<number, { link: Link; events: SignalEvents }>();
-  /** Sent away, perhaps while the server couldn't be told. */
-  readonly #removed = new Set<number>();
-  #known = false;
+  /** Have shown that they know the secret, so they keep their place when a later try goes wrong. */
+  readonly #proven = new Set<number>();
   #over = false;
 
   constructor(seat: HostSeat, on: GroupEvents) {
@@ -78,12 +75,15 @@ export class Group {
   }
 
   get codeWorks(): boolean { return this.#guesses.works; }
+  /** Nobody new can join. Kept with the seat, like who was sent away, in case the server can't be told right now. */
+  get locked(): boolean { return this.#seat.locked === true; }
+  get #removed(): number[] { return this.#seat.removed ?? []; }
 
-  lock(on: boolean): void { this.locked = on; this.#signal.send({ t: 'lock', on }); this.#on.changed(); }
+  lock(on: boolean): void { this.#seat.locked = on; this.#on.seat(this.#seat); this.#signal.send({ t: 'lock', on }); this.#on.changed(); }
   /** Sends somebody away. They still know the link, so the room is locked as well. */
   remove(id: number): void {
+    this.#seat.removed = [...this.#removed, id];
     this.lock(true);
-    this.#removed.add(id);
     this.#signal.send({ t: 'reject', to: id, why: 'removed' });
     this.#drop(id);
   }
@@ -101,15 +101,14 @@ export class Group {
     if (m.t === 'hi') {
       this.online = true;
       this.relayed = m.relayed;
-      // After a reload the server knows best, later on this page does.
-      if (!this.#known) { this.#known = true; this.locked = m.locked === true; } else if (this.locked !== m.locked) this.#signal.send({ t: 'lock', on: this.locked });
+      if (this.locked !== m.locked) this.#signal.send({ t: 'lock', on: this.locked });
       for (const to of this.#removed) this.#signal.send({ t: 'reject', to, why: 'removed' });
-      const here = new Map((m.guests ?? []).filter((g) => !this.#removed.has(g.id)).map((g) => [g.id, g.instance]));
+      const here = new Map((m.guests ?? []).filter((g) => !this.#removed.includes(g.id)).map((g) => [g.id, g.instance]));
       for (const id of here.keys()) this.#link(id);
       for (const [id, { events }] of this.#links) events.message({ t: 'hi', peer: here.get(id) ?? null, relayed: 0 });
       this.#on.changed();
     } else if (m.t === 'spent') for (const { events } of this.#links.values()) events.message(m);
-    else if (m.from !== undefined && !this.#removed.has(m.from)) (m.t === 'peer' ? this.#link(m.from) : this.#links.get(m.from))?.events.message(m);
+    else if (m.from !== undefined && !this.#removed.includes(m.from)) (m.t === 'peer' ? this.#link(m.from) : this.#links.get(m.from))?.events.message(m);
   }
 
   #link(id: number) {
@@ -127,9 +126,10 @@ export class Group {
   #channel(id: number): Channel {
     const signal = this.#signal;
     const send = (m: ToServer) => {
-      if (m.t === 'hs') signal.send({ ...m, to: id });
+      if (m.t === 'hs') { if (m.d.s === 'welcome') this.#proven.add(id); signal.send({ ...m, to: id }); }
       else if (m.t === 'reject' || m.t === 'end') {
-        signal.send({ t: 'reject', to: id, why: m.t === 'end' ? 'ended' : 'rejected' });
+        signal.send(m.t === 'end' ? { t: 'reject', to: id, why: 'ended' } : { ...m, to: id, why: 'rejected' });
+        if (m.t === 'reject' && this.#proven.has(id)) return; // it tries again by itself
         // Not in the middle of what the link is doing.
         queueMicrotask(() => this.#drop(id));
       }
