@@ -1,6 +1,6 @@
 # Drop
 
-![Drop it here. Get it there.](public/og.png)
+[![A file is dropped on one device, sent to another, and checked when it arrives](docs/drop.webp)](https://drop.iabd.dev)
 
 Send files, folders and text straight to another device. Open [drop.iabd.dev](https://drop.iabd.dev), add your files, and open the link (or scan the QR code, or type the short code) on the other side.
 
@@ -9,13 +9,24 @@ Send files, folders and text straight to another device. Open [drop.iabd.dev](ht
 - **Full quality.** Nothing is compressed or converted.
 - **Direct.** Devices connect to each other (WebRTC) where the network allows. Otherwise the sealed data passes through the server, which can't read it and doesn't store it.
 - **Picks up where it left off** when a connection drops, as long as both pages stay open.
-- **You choose.** Look inside a folder before you download it, pause and resume, or switch on automatic downloads.
 - No app, account, ads or trackers.
+
+## What you can do
+
+- **Send** files, whole folders and text, both ways. Pick them, drop them, or paste anywhere on the page.
+- **Look inside a folder** before you download it. It arrives as a zip.
+- **Pause and resume** a download, or fetch everything at once.
+- **Switch on auto-download** when both devices are yours. It's off until you do.
+- **Open links** you were sent with one click, and tell photos apart by their previews.
+- **Check the connection:** both devices show the same six digits, and you can see which way your files travel.
+- **Do something else meanwhile.** The tab shows the progress, and a soft sound tells you when it's done.
+- **Install it** like an app, from your browser's menu.
 
 ## Limits
 
 - Both pages have to be open at the same time.
 - A link joins two devices and lasts up to 12 hours.
+- Photo previews are for JPG, PNG, WebP, GIF and AVIF files up to 40 MB.
 - Received files need free space in the browser's private storage before they're saved. Where a browser has none (some private windows), they're held in memory, up to 1 GB.
 - Without a direct connection, one link can send about 2 GB through the server.
 - As with every web app, you trust the site to serve the code that's published here. [SECURITY.md](SECURITY.md) says more.
