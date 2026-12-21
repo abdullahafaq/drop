@@ -5,7 +5,7 @@
   "name": "drop-iabd",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
-  "build": { "command": "npm run build", "watch_dir": ["src", "public"] },
+  "build": { "command": "npm run build", "watch_dir": ["src", "public", "parts"] },
   "routes": [{ "pattern": "drop.iabd.dev", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,

@@ -16,18 +16,17 @@ import type { OutBundle, OutNote } from '../transfer/outbox.ts';
 import type { Pond } from './pond.ts';
 import { decode, encode } from '../transfer/protocol.ts';
 import { DiskStore } from '../transfer/store.ts';
+import { stayAwake } from './awake.ts';
 import { chime } from './chime.ts';
+import { controls } from './controls.ts';
 import { byId, h, setText } from './dom.ts';
 import { bytes } from './format.ts';
-import { fromDrop, fromFiles } from './pick.ts';
 import type { Pick } from './pick.ts';
 import { noteRow, receivedRow, Rows, sentRow } from './rows.ts';
 import { save, shareable } from './save.ts';
-import { icon } from './icons.ts';
+import { changePage, dropSeat, keepSeat, readSeat } from './seat.ts';
 import { ENDINGS, message, receive, waiting } from './stage.ts';
 
-/** Kept for this tab only, so a reload gets back into the same room. */
-const SEAT = 'drop:seat';
 /** Without private disk space, files are held in memory, and a tab only has so much. */
 const MEMORY_LIMIT = 1e9;
 /** From this many finished things on, a list can be cleared. */
@@ -88,7 +87,7 @@ export class App {
     this.#controls();
     const invite = readLink(location.hash);
     if (invite) { this.#clearAddress(); this.#join(invite); } else {
-      const seat = readSeat();
+      const seat = readSeat('pair');
       if (seat) this.#connect(seat);
     }
     this.#draw();
@@ -124,9 +123,10 @@ export class App {
       seat: (seat) => this.#keep(seat),
     });
   }
-  #keep(seat: Seat) { try { sessionStorage.setItem(SEAT, JSON.stringify(seat)); } catch { /* a reload will need the link again */ } }
+  #keep(seat: Seat) { keepSeat('pair', seat); }
   #end(why: Ending) {
-    try { sessionStorage.removeItem(SEAT); } catch { /* wasn't kept */ }
+    dropSeat('pair');
+    if (why === 'elsewhere' && this.#seat) { changePage('group', this.#seat); return; }
     this.#ending = why;
     this.#show('ended');
   }
@@ -177,67 +177,7 @@ export class App {
   }
 
   #controls() {
-    const [files, folder] = [byId<HTMLInputElement>('files'), byId<HTMLInputElement>('folder')];
-    const folderButton = byId('pick-folder');
-    byId('pick-files').addEventListener('click', () => files.click());
-    folderButton.addEventListener('click', () => folder.click());
-    // Phones that can't choose folders say so.
-    folderButton.hidden = !('webkitdirectory' in folder) || matchMedia('(pointer: coarse)').matches;
-    for (const input of [files, folder]) input.addEventListener('change', () => { this.#add(fromFiles(input.files ?? [])); input.value = ''; });
-
-    const text = byId<HTMLTextAreaElement>('text');
-    const write = byId<HTMLFormElement>('write');
-    write.addEventListener('submit', (e) => {
-      e.preventDefault();
-      if (!text.value.trim()) { text.focus(); return; }
-      this.#say(text.value);
-      text.value = '';
-      showWrite(false);
-    });
-    const openWrite = byId('open-write');
-    const showWrite = (on: boolean) => { write.hidden = !on; openWrite.setAttribute('aria-expanded', String(on)); if (on) text.focus(); };
-    openWrite.addEventListener('click', () => showWrite(write.hidden !== false));
-
-    const touch = matchMedia('(pointer: coarse)').matches;
-    byId('me').append(icon(touch ? 'phone' : 'laptop'));
-    // Nobody can drag files onto a phone's screen.
-    if (touch) { setText(byId('give-title'), 'What do you want to send?'); setText(byId('give-hint'), 'Photos, videos, files or text'); }
-    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[data-tab-choice]')];
-    for (const tab of tabs) tab.addEventListener('click', () => {
-      document.documentElement.dataset['tab'] = tab.dataset['tabChoice'];
-      for (const t of tabs) t.setAttribute('aria-pressed', String(t === tab));
-      if (tab.dataset['tabChoice'] === 'receive' && !matchMedia('(pointer: coarse)').matches) byId('code').focus();
-    });
-    addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || e.isComposing) return;
-      if (!write.hidden) { showWrite(false); openWrite.focus(); } else if (!byId('security').hidden) { secure.click(); secure.focus(); }
-    });
-    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) write.requestSubmit(); });
-
-    let over = 0;
-    const holds = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-    const hover = (n: number) => { over = this.#view === 'ended' ? 0 : Math.max(0, n); document.documentElement.toggleAttribute('data-over', over > 0); };
-    addEventListener('dragenter', (e) => { if (holds(e)) hover(over + 1); });
-    addEventListener('dragleave', (e) => { if (holds(e)) hover(over - 1); });
-    addEventListener('dragover', (e) => { if (holds(e)) e.preventDefault(); });
-    addEventListener('drop', (e) => {
-      hover(0);
-      if (!holds(e) || !e.dataTransfer) return;
-      e.preventDefault();
-      void fromDrop(e.dataTransfer).then((picks) => this.#add(picks));
-    });
-    addEventListener('paste', (e) => {
-      if (e.clipboardData?.files.length) { e.preventDefault(); this.#add(fromFiles(e.clipboardData.files)); return; }
-      // Text goes into its box first, so nobody sends a password by accident.
-      const pasted = e.clipboardData?.getData('text/plain');
-      if (!pasted?.trim() || (e.target as Element).closest?.('input, textarea') || !byId('give').getClientRects().length) return;
-      e.preventDefault();
-      showWrite(true);
-      text.setRangeText(pasted, text.selectionStart, text.selectionEnd, 'end');
-    });
-
-    const secure = byId('secure');
-    secure.addEventListener('click', () => { const panel = byId('security'); panel.hidden = !panel.hidden; secure.setAttribute('aria-expanded', String(!panel.hidden)); });
+    controls({ add: (picks) => this.#add(picks), say: (text) => this.#say(text), over: () => this.#view === 'ended' });
     byId('auto').addEventListener('change', () => this.#draw());
     byId('clear-received').addEventListener('click', () => this.#clear(this.#gotten));
     byId('clear-sent').addEventListener('click', () => this.#clear(this.#given));
@@ -284,7 +224,7 @@ export class App {
       rows.show(items);
       byId(id).hidden = items.filter((i) => this.#finished(i)).length < CLEAR_FROM;
     }
-    this.#stayAwake(this.#busy);
+    stayAwake(this.#busy);
   }
   /** What the lists show, oldest first. Something cleared comes back if it has to be sent again. */
   get #given() { return this.#listed([...this.#outbox.bundles.values(), ...this.#outbox.notes.values()]); }
@@ -354,20 +294,4 @@ export class App {
     };
     stage.replaceChildren(...[make()].filter((e) => e !== null));
   }
-
-  #lock: Promise<WakeLockSentinel | null> | null = null;
-  /** Keeps the screen on during a transfer, because a sleeping phone drops its connection. */
-  #stayAwake(on: boolean) {
-    if (on && !this.#lock && navigator.wakeLock && document.visibilityState === 'visible') {
-      this.#lock = navigator.wakeLock.request('screen').catch(() => null);
-      void this.#lock.then((lock) => lock?.addEventListener('release', () => { this.#lock = null; }));
-    } else if (!on && this.#lock) {
-      void this.#lock.then((lock) => lock?.release());
-      this.#lock = null;
-    }
-  }
-}
-
-function readSeat(): Seat | null {
-  try { return JSON.parse(sessionStorage.getItem(SEAT) ?? 'null') as Seat | null; } catch { return null; }
 }

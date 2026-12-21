@@ -1,0 +1,38 @@
+/* Only what the group page has and the page for two devices doesn't. */
+.people { display: grid; gap: 0.6rem; }
+.people header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; }
+.people h2 { padding-left: 0.25rem; color: var(--soft); font-size: 0.9375rem; font-weight: 550; }
+.people ol { display: grid; max-height: 21rem; overflow: auto; border: 1px solid var(--line); border-radius: 1.35rem; background: var(--raised); }
+.people .item { padding-block: 0.6rem; }
+.people .tile { transition: opacity 0.4s; }
+[data-state='away'] .tile { opacity: 0.45; }
+
+.as { display: flex; align-items: center; gap: 0.6rem; padding-left: 0.25rem; color: var(--soft); font-size: 0.9375rem; }
+.as label { white-space: nowrap; }
+.as input { flex: 0 1 15rem; min-width: 0; min-height: 2.5rem; padding: 0 0.85rem; border: 1px solid var(--line); border-radius: 0.8rem; background: var(--raised); color: var(--ink); font-size: 1rem; }
+.as input:hover { border-color: color-mix(in srgb, var(--ink) 32%, transparent); }
+
+.more { border: 1px solid var(--line); border-radius: 1.35rem; background: var(--raised); }
+.more summary { display: flex; align-items: center; gap: 0.6rem; min-height: 3.1rem; padding: 0 1.1rem; font-weight: 550; list-style: none; cursor: pointer; }
+.more summary::-webkit-details-marker { display: none; }
+.more summary .icon:last-child { margin-left: auto; color: var(--soft); transition: transform 0.3s var(--out); }
+.more[open] summary .icon:last-child { transform: rotate(180deg); }
+.more .invite { padding: 0.5rem 1.1rem 1.25rem; }
+/* Sending is what the room is for, so it stays the strongest button once people are here. */
+.stage:has(.more) { margin-top: -0.25rem; }
+
+.numbers { display: grid; padding: 0 1.1rem 0.75rem; }
+.numbers li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
+.numbers bdi { min-width: 0; overflow-wrap: anywhere; }
+.numbers .digits { padding: 0.35rem 0.75rem; font-size: 1.0625rem; }
+.numbers + div { border-top: 1px solid var(--line); }
+
+.art--many { gap: 0; }
+.branches { position: relative; flex: 0 1 15rem; height: 7.5rem; }
+.branches span { position: absolute; left: 0; top: 50%; width: 100%; height: 2px; border-radius: 1rem; background: var(--water); }
+.branches span:nth-child(1), .branches span:nth-child(3) { height: 50%; border: 2px solid var(--water); border-width: 0 0 2px; background: none; }
+.branches span:nth-child(1) { top: 0.5rem; height: calc(50% - 0.5rem + 1px); border-width: 2px 0 0 2px; border-radius: 1.25rem 0 0; left: 50%; width: 50%; }
+.branches span:nth-child(3) { top: 50%; height: calc(50% - 0.5rem + 1px); border-width: 0 0 2px 2px; border-radius: 0 0 0 1.25rem; left: 50%; width: 50%; }
+.art__guests { display: grid; gap: 0.65rem; }
+.card:not(:has(.art)):not(.card--list) { padding-top: 1.6rem; }
+@media (max-width: 370px) { [data-phase='idle'] h1 { font-size: 2.1rem; } }

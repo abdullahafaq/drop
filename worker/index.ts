@@ -1,5 +1,5 @@
 // Introduces two devices to each other. Static files never reach this code, only /api/* does.
-//   POST /api/rooms            { key } -> { room }   opens a room; `key` is the host's own random token
+//   POST /api/rooms            { key, group? } -> { room }   opens a room; `key` is the host's own random token
 //   GET  /api/rooms/<room>/ws  WebSocket             joins it (room.ts)
 import { ROOM } from '../src/shared/config.ts';
 import { isRoomName, isToken, PROTOCOL, randomLetters } from '../src/shared/signal.ts';
@@ -26,14 +26,17 @@ function sameSite(request: Request, url: URL): boolean {
 async function openRoom(request: Request, env: Env): Promise<Response> {
   const text = await request.text();
   if (text.length > 200) return fail('body', 413);
-  let key: unknown;
-  try { key = (JSON.parse(text) as { key?: unknown } | null)?.key; } catch { /* answered below */ }
+  let [key, group]: [unknown, boolean] = [undefined, false];
+  try {
+    const body = JSON.parse(text) as { key?: unknown; group?: unknown } | null;
+    [key, group] = [body?.key, body?.group === true];
+  } catch { /* answered below */ }
   if (typeof key !== 'string' || !isToken(key)) return fail('key', 400);
   for (let attempt = 0; attempt < 8; attempt++) {
     const room = randomLetters(ROOM.nameLength);
     // A room can fail to start, for example during a deploy. The next one usually works.
     try {
-      if (await env.ROOMS.get(env.ROOMS.idFromName(room)).open(key)) return json({ room });
+      if (await env.ROOMS.get(env.ROOMS.idFromName(room)).open(key, group)) return json({ room });
     } catch (error) { console.error('A room didn\'t open.', error); }
   }
   return fail('busy', 503);

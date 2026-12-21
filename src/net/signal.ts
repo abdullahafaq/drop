@@ -16,9 +16,9 @@ const FIRST_TRIES = 4;
 const OPEN_TRIES = 4;
 
 /** Asks the server for a new room and returns its name. */
-export async function openRoom(key: string): Promise<string> {
+export async function openRoom(key: string, group = false): Promise<string> {
   for (let attempt = 1; ; attempt++) {
-    const reply = await fetch('/api/rooms', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
+    const reply = await fetch('/api/rooms', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(group ? { key, group } : { key }) });
     if (reply.ok) return ((await reply.json()) as { room: string }).room;
     // Only the server's own trouble is worth another try.
     if (reply.status < 500 || attempt === OPEN_TRIES) throw new Error('busy');

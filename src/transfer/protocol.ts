@@ -19,7 +19,9 @@ export type Message =
   | { t: 'got'; id: number; turn: number; at: number }
   | { t: 'done'; id: number; turn: number; sha256: string }
   | { t: 'gone'; id: number }
-  | { t: 'have'; ids: number[] };
+  | { t: 'have'; ids: number[] }
+  /** What to call this device. Only in groups. */
+  | { t: 'name'; name: string };
 
 export interface Chunk { id: number; turn: number; at: number; data: Bytes }
 
@@ -98,6 +100,7 @@ function check(value: unknown): Message {
     }
     case 'gone': return { t: 'gone', id: id(m['id']) };
     case 'have': return { t: 'have', ids: list(m['ids'], 2_000, id) };
+    case 'name': return { t: 'name', name: cleanName(string(m['name'], TRANSFER.pathLength), 'Someone').slice(0, TRANSFER.personLength) };
     default: throw new Error('unknown message');
   }
 }

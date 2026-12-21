@@ -16,10 +16,14 @@ export const ENDINGS: Record<Ending, [title: string, what: string]> = {
   'code-off': ['That code was switched off', 'There were too many wrong tries. Ask for the link instead.'],
   offline: ['Couldn\'t connect', 'Check your internet connection and make sure the other page is still open, then try again.'],
   busy: ['Couldn\'t make a link just now', 'Wait a minute, then try again.'],
+  elsewhere: ['One moment', 'Opening the right page.'],
+  'group-full': ['This group is full', `Up to ${ROOM.groupGuests} people can join one. Ask to be let in when somebody has left.`],
+  locked: ['This group is locked', 'Nobody new can join right now. Ask the person who opened it to unlock it.'],
+  removed: ['You were removed from this group', 'Anything you received is still here until you close this page.'],
 };
 
 /** Eight boxes for a code, with one ordinary text field on top, so typing, pasting and screen readers just work. */
-export function receive(o: { create: () => void; join: (typed: string) => boolean }): HTMLElement {
+export function receive(o: { create: () => void; join: (typed: string) => boolean; or?: string; open?: string }): HTMLElement {
   const length = ROOM.nameLength + ROOM.secretLength;
   const input = h('input', { id: 'code', class: 'cells__input', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, enterKeyHint: 'go', aria: { describedby: 'code-help' } });
   const boxes = Array.from({ length }, () => h('span', { class: 'cell' }));
@@ -44,28 +48,28 @@ export function receive(o: { create: () => void; join: (typed: string) => boolea
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   paint();
-  const create = h('button', { type: 'button', class: 'button', id: 'create' }, icon('link'), 'Create a link');
+  const create = h('button', { type: 'button', class: 'button', id: 'create' }, icon('link'), o.open ?? 'Create a link');
   create.addEventListener('click', o.create);
   return h('div', { class: 'stage__in' },
     h('label', { class: 'stage__title', htmlFor: 'code' }, 'Enter the code'),
     h('div', { class: 'cells cells--in' }, ...split(boxes), input), help,
-    h('div', { class: 'or' }, h('span', {}, 'or let them open yours')), create);
+    h('div', { class: 'or' }, h('span', {}, o.or ?? 'or let them open yours')), create);
 }
 /** Leaves a gap in the middle, the way codes are read out. */
 const split = (boxes: HTMLElement[]) => [...boxes.slice(0, ROOM.nameLength), h('span', { class: 'cells__gap' }, '-'), ...boxes.slice(ROOM.nameLength)];
 
-export function waiting(o: { link: string; code: string | null }): HTMLElement {
+export function waiting(o: { link: string; code: string | null; title?: string; hint?: string; share?: string; tries?: string }): HTMLElement {
   const share = 'share' in navigator ? h('button', { type: 'button', class: 'button' }, icon('share'), 'Share') : null;
-  share?.addEventListener('click', () => { navigator.share({ title: 'Drop', text: 'Open this to connect with me on Drop', url: o.link }).catch(() => { /* closed */ }); });
+  share?.addEventListener('click', () => { navigator.share({ title: 'Drop', text: o.share ?? 'Open this to connect with me on Drop', url: o.link }).catch(() => { /* closed */ }); });
   return h('div', { class: 'stage__in invite' },
     qr(o.link),
     h('div', { class: 'invite__text' },
-      h('p', { class: 'stage__title' }, 'Open this on the other device'),
-      h('p', { class: 'hint' }, 'Scan the code with its camera, or send the link.'),
+      h('p', { class: 'stage__title' }, o.title ?? 'Open this on the other device'),
+      h('p', { class: 'hint' }, o.hint ?? 'Scan the code with its camera, or send the link.'),
       h('div', { class: 'row' }, copyButton('Copy link', () => o.link, 'button button--main'), share),
       o.code ? h('div', { class: 'spoken' }, h('p', { class: 'hint' }, 'Or type this at ', h('b', {}, location.host)),
         h('div', { class: 'cells' }, h('p', { class: 'cells code' }, ...split([...o.code.replace('-', '')].map((c) => h('span', { class: 'cell' }, c)))), copyButton('Copy code', () => o.code ?? '', 'icon-button')))
-        : h('p', { class: 'hint' }, 'The short code was switched off after three wrong tries. The link still works.')));
+        : h('p', { class: 'hint' }, `The short code was switched off after ${o.tries ?? 'three'} wrong tries. The link still works.`)));
 }
 /** Our mark, on the same 64×64 grid as public/icon.svg. */
 const MARK = 'M10 6h20c15 0 26 11 26 26S45 58 30 58H10zM30 16.500s-11 11.800-11 20a11 11 0 0 0 22 0c0-8.200-11-20-11-20z';
@@ -108,8 +112,8 @@ function qr(text: string): HTMLElement {
   return box;
 }
 
-export const message = (name: IconName, title: string, what: string, action?: { label: string; act: () => void }): HTMLElement => {
-  const button = action && h('button', { type: 'button', class: 'button button--main' }, icon('again'), action.label);
+export const message = (name: IconName, title: string, what: string, action?: { label: string; act: () => void; icon?: IconName }): HTMLElement => {
+  const button = action && h('button', { type: 'button', class: 'button button--main' }, icon(action.icon ?? 'again'), action.label);
   button?.addEventListener('click', action!.act);
   return h('div', { class: 'stage__in' }, h('span', { class: 'badge' }, icon(name)), h('p', { class: 'stage__title' }, title), h('p', { class: 'hint' }, what), button ?? null);
 };
