@@ -245,7 +245,7 @@ details[name] p { max-width: 44rem; padding-bottom: 1.25rem; color: var(--soft);
 .fb:nth-child(8) { --c: #4a4e59; --i: 7; }
 .foot:hover .fb { animation: hop 0.6s var(--snap) calc(var(--i) * 45ms) both; }
 @keyframes hop { 40% { transform: translateY(-14px) rotate(-4deg); } }
-.foot__word { font-family: 'Archivo Variable', 'Geist Variable', system-ui, sans-serif; font-size: 13.2cqi; font-weight: 800; font-stretch: 120%; line-height: 0.86; letter-spacing: -0.045em; white-space: nowrap; }
+.foot__word { font-family: 'Archivo Variable', 'Geist Variable', system-ui, sans-serif; font-size: 13.2cqi; font-weight: 800; font-stretch: 120%; line-height: 0.86; letter-spacing: -0.045em; color: #5cb8ff; white-space: nowrap; }
 .foot__word span { color: #5c606b; }
 .foot__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; margin-top: clamp(32px, 5vw, 56px); padding-top: 22px; border-top: 1.5px solid rgb(240 239 234 / 0.14); }
 .foot__links { display: flex; flex-wrap: wrap; gap: 6px 26px; }
