@@ -15,7 +15,7 @@ export type Handshake =
 export type ToServer = { t: 'hs'; d: Handshake } | { t: 'reject' } | { t: 'end' };
 
 export type FromServer =
-  | { t: 'hi'; peer: string | null }
+  | { t: 'hi'; peer: string | null; relayed: number }
   | { t: 'peer'; instance: string }
   | { t: 'away' }
   | { t: 'hs'; d: Handshake }

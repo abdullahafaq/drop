@@ -37,6 +37,8 @@ export class Outbox {
   constructor(wire: Wire, changed: () => void) { this.#wire = wire; this.#changed = changed; }
 
   get busy(): boolean { return this.#streams.size > 0; }
+  /** Whether the other device is asking for any of these files right now. */
+  wanted(bundle: OutBundle): boolean { return bundle.files.some((f) => this.#streams.has(f.info.id)); }
 
   add(name: string, folder: boolean, picked: Picked[]): OutBundle {
     const paths = unique(picked.map((p) => cleanPath(p.path)));

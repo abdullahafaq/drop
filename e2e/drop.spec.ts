@@ -85,6 +85,8 @@ test('without a direct connection it goes through the server, which only sees se
   await host.locator('#files').setInputFiles(file('FINDME-NAME.bin', data));
   const got = await fetchFile(guest, 'FINDME-NAME.bin');
   expect(sha(got.data)).toBe(sha(data));
+  await guest.getByRole('button', { name: 'End-to-end encrypted' }).click();
+  await expect(guest.getByText(/has used [\d.]+ MB of the 2.1 GB/)).toBeVisible();
   const wire = Buffer.concat(seen);
   expect(wire.length).toBeGreaterThan(data.length);
   expect(wire.includes('FINDME')).toBe(false);
@@ -254,6 +256,104 @@ test('saving a folder twice at once makes one zip', async ({ browser }, info) =>
     return n;
   });
   expect(kept).toBe(3);
+});
+
+test('a download can be paused and goes on from there', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  await connected(guest, 'Connected directly');
+  const data = randomBytes(48_000_000);
+  await host.locator('#files').setInputFiles(file('big.bin', data));
+  const got = fetchFile(guest, 'big.bin');
+  await guest.getByRole('button', { name: 'Pause: big.bin' }).click();
+  await expect(guest.getByText(/ of 48 MB, paused/)).toBeVisible();
+  const at = await guest.locator('progress').evaluate((p: HTMLProgressElement) => p.value);
+  await guest.getByRole('button', { name: 'Resume: big.bin' }).click();
+  expect(await guest.locator('progress').evaluate((p: HTMLProgressElement) => p.value)).toBeGreaterThanOrEqual(at);
+  expect(sha((await got).data)).toBe(sha(data));
+});
+
+test('a folder can be looked through before downloading it', async ({ browser }, info) => {
+  const { host, guest } = await pair(browser);
+  const root = join(info.outputDir, 'Trip');
+  await mkdir(join(root, 'day 1'), { recursive: true });
+  await Promise.all([writeFile(join(root, 'day 1', 'a.txt'), 'first'), writeFile(join(root, 'b.txt'), 'second')]);
+  await host.locator('#folder').setInputFiles(root);
+  await guest.getByText('See what\'s inside').click();
+  await expect(guest.locator('.inside li').filter({ hasText: 'day 1/a.txt' })).toContainText('5 bytes');
+  await expect(guest.locator('.inside li')).toHaveCount(2);
+});
+
+test('a link that was sent can be opened, and nothing else can', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  for (const text of ['https://example.com/a?b=c', 'javascript:alert(1)', 'data:text/html,hi', 'see https://example.com', 'file:///etc/passwd']) {
+    // Pasting anywhere fills the text box and waits.
+    await host.evaluate((t) => { const data = new DataTransfer(); data.setData('text/plain', t); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }, text);
+    await expect(host.getByLabel('Text to send')).toHaveValue(text);
+    await host.getByRole('button', { name: 'Send text' }).click();
+    await expect(guest.locator('#received').getByText(text, { exact: true })).toBeVisible();
+  }
+  const open = guest.locator('#received a');
+  await expect(open).toHaveCount(1);
+  await expect(open).toHaveAttribute('href', 'https://example.com/a?b=c');
+  await expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+  await host.getByRole('button', { name: 'Text', exact: true }).click();
+  await host.keyboard.press('Escape');
+  await expect(host.getByLabel('Text to send')).toBeHidden();
+});
+
+test('auto-download is off until it\'s switched on, and finished things can be cleared', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await host.locator('#files').setInputFiles([file('photo.png', png), file('fake.png', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))]);
+  await expect(guest.getByRole('button', { name: 'Download: photo.png' })).toBeVisible();
+  await expect(guest.locator('.proof:not([hidden])')).toHaveCount(0);
+  const saved: string[] = [];
+  guest.on('download', (d) => saved.push(d.suggestedFilename()));
+  await guest.getByRole('switch', { name: 'Auto-download' }).check();
+  await expect.poll(() => saved.toSorted()).toEqual(['fake.png', 'photo.png']);
+  await host.locator('#files').setInputFiles(file('later.txt', Buffer.from('later')));
+  await expect.poll(() => saved.length).toBe(3);
+  // Only the real picture gets a preview.
+  await expect(guest.locator('.tile canvas')).toHaveCount(1);
+  for (const page of [host, guest]) {
+    await page.getByRole('button', { name: 'Clear finished' }).click();
+    await expect(page.locator('.item')).toHaveCount(0);
+  }
+  await guest.reload(); // a fresh page has nothing, so it's offered again
+  await expect(guest.locator('.item')).toHaveCount(3);
+  await expect(host.locator('.item')).toHaveCount(3);
+});
+
+test('the tab says when it\'s done, even while nobody is looking at it', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  await guest.evaluate(() => {
+    // What a background tab is like.
+    Object.defineProperty(document, 'hidden', { get: () => true });
+    globalThis.requestAnimationFrame = () => 0;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await host.locator('#files').setInputFiles(file('a.bin', randomBytes(3_000_000)));
+  await fetchFile(guest, 'a.bin');
+  await expect(guest).toHaveTitle('Done - Drop');
+});
+
+test('the water keeps moving on a slow computer', async ({ page }) => {
+  await page.addInitScript(() => {
+    const proto = CanvasRenderingContext2D.prototype as unknown as { putImageData: (...a: unknown[]) => void };
+    const put = proto.putImageData;
+    const seen = { frames: 0 };
+    Object.assign(globalThis, { seen });
+    proto.putImageData = function (this: { canvas: HTMLCanvasElement }, ...a) { if (this.canvas.id === 'water') seen.frames++; put.apply(this, a); };
+  });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/');
+  const slow = await page.context().newCDPSession(page);
+  await slow.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  await page.waitForTimeout(1500);
+  const frames = () => page.evaluate(() => (globalThis as unknown as { seen: { frames: number } }).seen.frames);
+  const before = await frames();
+  await page.waitForTimeout(2000);
+  expect((await frames()) - before).toBeGreaterThan(16);
 });
 
 test('a hiccup on the server doesn\'t stop a link from being made', async ({ browser }) => {

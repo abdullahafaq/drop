@@ -131,6 +131,48 @@ describe('files', () => {
     expect(bundle.files[0]!.sha256).toBe(sha(data));
   });
 
+  test('can be paused halfway, and go on from there', async () => {
+    const { inbox, outbox, done } = devices({ slow: true });
+    const data = noise(TRANSFER.windowRelay * 3);
+    outbox.add('Folder', true, ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => pick(n, data)));
+    await until(() => inbox.bundles.size === 1);
+    const bundle = [...inbox.bundles.values()][0]!;
+    inbox.download(bundle.info.id);
+    await until(() => bundle.files[0]!.written > 0);
+    inbox.pause(bundle.info.id);
+    await until(() => !outbox.busy && !inbox.busy);
+    expect(inbox.paused).toBe(true);
+    const at = bundle.files[0]!.at;
+    expect(at).toBeGreaterThan(0);
+    // Others can use the line meanwhile.
+    outbox.add('other', false, [pick('other', noise(10))]);
+    await until(() => inbox.bundles.size === 2);
+    inbox.download([...inbox.bundles.keys()][1]!);
+    await until(() => done.length === 1);
+    inbox.resync();
+    expect(bundle.files[0]!.at).toBe(at);
+    inbox.resume(bundle.info.id);
+    expect(bundle.files[0]!.at).toBe(at);
+    await until(() => done.length === 2);
+    expect(bundle.files.map((f) => f.sha256)).toEqual(bundle.files.map(() => sha(data)));
+    expect(inbox.paused).toBe(false);
+  });
+  test('paused ones can be cancelled and fetched again', async () => {
+    const { inbox, outbox, done } = devices({ slow: true });
+    const data = noise(TRANSFER.windowRelay * 3);
+    outbox.add('a', false, [pick('a', data)]);
+    await until(() => inbox.bundles.size === 1);
+    const bundle = [...inbox.bundles.values()][0]!;
+    inbox.download(bundle.info.id);
+    await until(() => bundle.files[0]!.at > 0);
+    inbox.pause(bundle.info.id);
+    inbox.cancel(bundle.info.id);
+    expect([bundle.files[0]!.state, bundle.files[0]!.at, inbox.paused]).toEqual(['offered', 0, false]);
+    inbox.download(bundle.info.id);
+    await until(() => done.length === 1);
+    expect(bundle.files[0]!.sha256).toBe(sha(data));
+  });
+
   test('received earlier stay when the other page is reloaded', async () => {
     const { inbox, outbox, done } = devices();
     outbox.add('a', false, [pick('a', noise(10))]);

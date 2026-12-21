@@ -53,7 +53,7 @@ WebRTC encrypts as well. Drop's own layer is on top, so both routes have the sam
 Messages are defined and checked in [`protocol.ts`](../src/transfer/protocol.ts).
 
 1. The sender **offers** names and sizes. A folder of more than 5,000 files is split into parts, and text of more than 10,000 characters is sent as a file. Nothing else is sent until the receiver asks.
-2. The receiver says what it **wants**: up to four files at a time, each from a byte position and with a turn number. The list always replaces the previous one, so starting, cancelling and resuming are the same message.
+2. The receiver says what it **wants**: up to four files at a time, each from a byte position and with a turn number. The list always replaces the previous one, so starting, pausing, cancelling and resuming are the same message.
 3. The sender reads the file in order, adds each block to its SHA-256, and sends **chunks** of 60 KB.
 4. A worker writes them to the browser's private storage and hashes what it writes. Every 512 KB the receiver reports what it **got**. The sender never has more than 16 MB (2 MB through the server) unconfirmed, so a slow disk slows the sender down.
 5. **Done** carries the sender's SHA-256. If the size and hash match, the file is saved and the receiver says it **has** it. If not, it's deleted.

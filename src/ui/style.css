@@ -3,7 +3,8 @@
 :root {
   color-scheme: light dark;
   --page: light-dark(#fbfbfd, #0a0a0c);
-  --box: light-dark(rgb(255 255 255 / 0.96), rgb(20 20 24 / 0.95));
+  /* Solid: blurring moving water behind it would cost a weak graphics chip more than the whole page. */
+  --box: light-dark(#ffffff, #141418);
   --raised: light-dark(#ffffff, #1f1f24);
   --well: light-dark(#f4f4f7, #141417);
   --ink: light-dark(#17171b, #f5f5f7);
@@ -54,8 +55,8 @@ code { font-family: 'Geist Mono Variable', ui-monospace, monospace; }
 
 /* ------------------------------------------------------------------ the water */
 /* `color` is the usual dot, `outline-color` the crest of a wave (ui/water.ts reads both). */
-.water { position: absolute; inset: 0 0 auto; z-index: -1; width: 100%; height: max(100svh, 46rem); color: light-dark(#8ec6f3, #1b4f7d); outline: 0 solid light-dark(#1585e0, #58b6ff); image-rendering: pixelated; pointer-events: none; mask-image: linear-gradient(transparent 1.5rem, #000 9rem, #000 55%, transparent); }
-.water--small { height: 100%; border-radius: inherit; mask-image: none; z-index: 0; }
+.water { position: absolute; inset: 0 0 auto; z-index: -1; width: 100%; height: max(100svh, 46rem); color: light-dark(#8ec6f3, #1b4f7d); outline: 0 solid light-dark(#1585e0, #58b6ff); image-rendering: pixelated; pointer-events: none; }
+.water--small { height: 100%; border-radius: inherit; z-index: 0; }
 /* The words sit in a clearing. */
 .intro { position: relative; }
 .intro::before { content: ''; position: absolute; inset: -2.5rem -7rem; z-index: -1; background: radial-gradient(closest-side, var(--page) 45%, transparent); }
@@ -82,7 +83,7 @@ h1 { font-size: clamp(2.6rem, 6.4vw, 4.75rem); font-weight: 680; line-height: 1;
 :is([data-phase='opening'], [data-phase='connecting'], [data-phase='pairing'], [data-moving], [data-over]) .glow::after { animation: turn 3.6s linear infinite; }
 @keyframes turn { to { --turn: 570deg; } }
 
-.box { position: relative; display: grid; gap: 1.25rem; padding: 1.25rem; border: 1px solid var(--line); border-radius: 2rem; background: var(--box); background-clip: padding-box; box-shadow: inset 0 1px 0 var(--edge), 0 1.5rem 4rem -1.5rem var(--shade); backdrop-filter: blur(24px) saturate(1.6); }
+.box { position: relative; display: grid; gap: 1.25rem; padding: 1.25rem; border: 1px solid var(--line); border-radius: 2rem; background: var(--box); background-clip: padding-box; box-shadow: inset 0 1px 0 var(--edge), 0 1.5rem 4rem -1.5rem var(--shade); }
 .box > * { min-width: 0; }
 .tabs { display: grid; grid-template-columns: 1fr 1fr; justify-self: center; width: min(100%, 19rem); padding: 0.25rem; border-radius: 99rem; background: var(--well); }
 .tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 2.6rem; border: 0; border-radius: 99rem; background: none; color: var(--soft); font-weight: 550; cursor: pointer; transition: color 0.2s, background-color 0.2s, box-shadow 0.2s; }
@@ -117,7 +118,7 @@ h1 { font-size: clamp(2.6rem, 6.4vw, 4.75rem); font-weight: 680; line-height: 1;
 
 /* ------------------------------------------------------------------ controls */
 .row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.9rem; padding: 0 1.15rem; border: 1px solid var(--line); border-radius: 99rem; background: var(--raised); font-weight: 550; white-space: nowrap; cursor: pointer; transition: transform 0.12s ease-out, background-color 0.2s, border-color 0.2s, opacity 0.2s; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.9rem; padding: 0 1.15rem; border: 1px solid var(--line); border-radius: 99rem; background: var(--raised); font-weight: 550; white-space: nowrap; text-decoration: none; cursor: pointer; transition: transform 0.12s ease-out, background-color 0.2s, border-color 0.2s, opacity 0.2s; }
 .button:hover { border-color: color-mix(in srgb, var(--ink) 32%, transparent); }
 .button:active, .icon-button:active { transform: scale(0.96); }
 .button:disabled { opacity: 0.5; cursor: default; }
@@ -185,7 +186,16 @@ textarea::placeholder { color: var(--soft); }
 /* ------------------------------------------------------------------ things on their way */
 .list { display: grid; gap: 0.6rem; }
 .list:has(ol:empty) { display: none; }
-.list header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.list header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; }
+.list__tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; }
+.quiet { min-height: 2.5rem; padding: 0 0.25rem; border: 0; background: none; color: var(--soft); font-size: 0.9375rem; cursor: pointer; }
+.quiet:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
+.switch { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding-right: 0.25rem; color: var(--soft); font-size: 0.9375rem; cursor: pointer; }
+.switch:hover, .switch:has(:checked) { color: var(--ink); }
+.switch input { position: relative; width: 2.1rem; height: 1.25rem; margin: 0; border-radius: 99rem; appearance: none; background: light-dark(#c9c9d2, #45454f); cursor: pointer; transition: background-color 0.2s; }
+.switch input::before { content: ''; position: absolute; top: 0.15rem; left: 0.15rem; width: 0.95rem; height: 0.95rem; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform 0.25s var(--out); }
+.switch input:checked { background: var(--water); }
+.switch input:checked::before { transform: translateX(0.85rem); }
 .list h2 { padding-left: 0.25rem; color: var(--soft); font-size: 0.9375rem; font-weight: 550; }
 .list ol { display: grid; border: 1px solid var(--line); border-radius: 1.35rem; background: var(--raised); }
 .item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.7rem 0.85rem; padding: 0.8rem 0.85rem; animation: arrive 0.4s var(--out); }
@@ -198,6 +208,8 @@ textarea::placeholder { color: var(--soft); }
 .item__actions { display: flex; align-items: center; gap: 0.4rem; }
 .item__said { min-width: 0; max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tile { align-self: start; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 1px solid var(--line); border-radius: 0.8rem; background: var(--well); }
+.tile:has(canvas) { overflow: hidden; border-color: transparent; }
+.tile canvas { display: block; width: 100%; height: 100%; }
 .seal { display: grid; place-items: center; width: 1.85rem; height: 1.85rem; margin: 0 0.45rem; border-radius: 50%; background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
 .seal .icon { width: 1.05rem; height: 1.05rem; stroke-width: 2.6; }
 .item__progress { grid-column: 1 / -1; width: 100%; height: 0.375rem; border: 0; border-radius: 1rem; overflow: hidden; appearance: none; background: var(--well); }
@@ -215,6 +227,11 @@ textarea::placeholder { color: var(--soft); }
 .proof ul { display: grid; gap: 0.6rem; max-height: 16rem; padding: 0.35rem 0 0.25rem; overflow: auto; }
 .proof li { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 0.5rem; }
 .proof li > span { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.inside summary { color: var(--soft); }
+.inside summary:hover { color: var(--ink); }
+.inside ul { gap: 0.3rem; }
+.inside bdi { text-align: left; overflow-wrap: anywhere; }
+.inside small { color: var(--soft); font-size: 0.875rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .proof code { color: var(--soft); font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; user-select: all; }
 @keyframes arrive { from { opacity: 0; transform: translateY(0.5rem); } }
 
@@ -304,5 +321,4 @@ details[name] p { max-width: 44rem; padding-bottom: 1.25rem; color: var(--soft);
   :root { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }
 }
-@media (prefers-reduced-transparency: reduce) { .box { background: var(--raised); backdrop-filter: none; } }
 @media (prefers-contrast: more) { :root { --line: light-dark(rgb(0 0 0 / 0.55), rgb(255 255 255 / 0.6)); --soft: var(--ink); } }
