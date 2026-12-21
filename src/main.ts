@@ -1,3 +1,4 @@
+import '@fontsource-variable/archivo/wdth.css';
 import '@fontsource-variable/geist/wght.css';
 import '@fontsource-variable/geist-mono/wght.css';
 import './ui/style.css';

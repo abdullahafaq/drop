@@ -19,6 +19,7 @@
     "deploy": "npm run check && wrangler deploy"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^5.3.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@noble/curves": "^2.5.1",
