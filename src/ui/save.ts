@@ -6,8 +6,8 @@ const TYPES: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic',
   mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', pdf: 'application/pdf', txt: 'text/plain',
 };
-/** Made once, for "Save again". */
-const zips = new WeakMap<InBundle, Blob>();
+/** Made once, however often and quickly somebody clicks "Save again". */
+const zips = new WeakMap<InBundle, Promise<Blob>>();
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 /** One file as it is; several as a zip that keeps their folders and doesn't compress them. */
@@ -15,15 +15,20 @@ export async function save(bundle: InBundle, collect: (stream: ReadableStream<By
   const [only] = bundle.files;
   if (!bundle.info.folder && only?.blob) { download(only.blob, nameOf(only.info.path)); return; }
   const name = `${bundle.info.name}.zip`;
-  const before = zips.get(bundle);
-  if (before) { download(before, name); return; }
+  let zip = zips.get(bundle);
+  if (!zip) {
+    zip = makeZip(bundle, collect);
+    zips.set(bundle, zip);
+    zip.catch(() => zips.delete(bundle)); // so the next click tries again
+  }
+  download(await zip, name);
+}
+async function makeZip(bundle: InBundle, collect: (stream: ReadableStream<Bytes>) => Promise<Blob>): Promise<Blob> {
   const { downloadZip } = await import('client-zip');
   const files = bundle.files.map((f) => ({ name: f.info.path, input: f.blob ?? new Blob(), lastModified: new Date(f.info.modified) }));
   const { body } = downloadZip(files);
   if (!body) throw new Error('no zip');
-  const zip = await collect(body as ReadableStream<Bytes>);
-  zips.set(bundle, zip);
-  download(zip, name);
+  return collect(body as ReadableStream<Bytes>);
 }
 
 function download(blob: Blob, name: string) {

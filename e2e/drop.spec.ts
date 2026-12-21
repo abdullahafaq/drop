@@ -14,6 +14,14 @@ async function device(browser: Browser, o: { relay?: boolean; path?: string } = 
     // The real clipboard is shared by everything on this computer, other tests included.
     let copied = '';
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => { copied = t; }, readText: async () => copied } });
+    // Lets a test cut the connection to the server for good.
+    const sockets: WebSocket[] = [];
+    const Socket = WebSocket;
+    let down = false;
+    Object.assign(globalThis, {
+      cutServer: () => { down = true; for (const ws of sockets) ws.close(); },
+      WebSocket: class extends Socket { constructor(url: string | URL, protocols?: string[]) { super(down ? 'ws://localhost:1' : url, protocols); sockets.push(this); } },
+    });
     if (relay) { Reflect.deleteProperty(globalThis, 'RTCPeerConnection'); return; }
     // Lets a test cut the direct connection.
     const all: RTCPeerConnection[] = [];
@@ -203,11 +211,49 @@ test('several files can be downloaded at once, and nothing is added after the en
   const { host, guest } = await pair(browser);
   await host.locator('#files').setInputFiles([file('a.txt', Buffer.from('a')), file('b.txt', Buffer.from('b'))]);
   await guest.getByRole('button', { name: 'Download all' }).click();
-  await expect(guest.getByText('Verified with SHA-256')).toHaveCount(2);
+  await expect(guest.locator('.proof:not([hidden])')).toHaveCount(2);
   await host.getByRole('button', { name: 'Disconnect' }).click();
   await expect(host.getByText('Disconnected', { exact: true })).toBeVisible();
   await host.locator('#files').setInputFiles(file('late.txt', Buffer.from('late')));
   await expect(host.getByText('late.txt')).toHaveCount(0);
+});
+
+test('download all stops where the free space ends', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  await guest.evaluate(() => { navigator.storage.estimate = async () => ({ quota: 4_000_000, usage: 0 }); });
+  await host.locator('#files').setInputFiles([file('one.bin', randomBytes(3_000_000)), file('two.bin', randomBytes(3_000_000))]);
+  await guest.getByRole('button', { name: 'Download all' }).click();
+  await expect(guest.getByText('There isn\'t enough free space on this device.')).toHaveCount(1);
+  await expect(guest.locator('.proof:not([hidden])')).toHaveCount(1);
+});
+
+test('a guest can disconnect both while the server is out of reach', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  await connected(guest, 'Connected directly');
+  await guest.evaluate(() => (globalThis as unknown as { cutServer: () => void }).cutServer());
+  await guest.waitForTimeout(500);
+  await guest.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(host.getByText('Disconnected', { exact: true })).toBeVisible();
+});
+
+test('saving a folder twice at once makes one zip', async ({ browser }, info) => {
+  const { host, guest } = await pair(browser);
+  const root = join(info.outputDir, 'Twice');
+  await mkdir(root, { recursive: true });
+  await Promise.all([writeFile(join(root, 'a.bin'), randomBytes(5_000_000)), writeFile(join(root, 'b.txt'), 'b')]);
+  await host.locator('#folder').setInputFiles(root);
+  const saved: string[] = [];
+  guest.on('download', (d) => saved.push(d.suggestedFilename()));
+  await guest.getByRole('button', { name: 'Download: Twice' }).click();
+  await guest.getByRole('button', { name: 'Save again: Twice' }).dblclick();
+  await expect.poll(() => saved.length).toBe(3);
+  // One file on disk for each of the two files, and one for the zip.
+  const kept = await guest.evaluate(async () => {
+    let n = 0;
+    for await (const dir of (await navigator.storage.getDirectory()).values()) if (dir.kind === 'directory') for await (const _ of (dir as FileSystemDirectoryHandle).keys()) n++;
+    return n;
+  });
+  expect(kept).toBe(3);
 });
 
 test('a hiccup on the server doesn\'t stop a link from being made', async ({ browser }) => {

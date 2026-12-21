@@ -35,7 +35,9 @@ export interface LinkEvents {
 
 /** First byte of every sealed message. */
 const KIND = { app: 0, direct: 1, bye: 2 } as const;
-const BYE_WITHIN = 800;
+const BYE_WITHIN = 1_200;
+/** Closing a direct connection drops what's still queued, so it gets a moment to leave. */
+const BYE_LEAVES = 300;
 const ANSWER_WITHIN = 20_000;
 const RELAY_BUFFER = 1024 ** 2;
 
@@ -105,8 +107,7 @@ export class Link {
     if (this.role === 'host') { this.#signal.send({ t: 'end' }); this.#end('ended'); return; }
     // The server can't tell whether a guest knows the secret, so a guest asks the host, sealed.
     const late = new Promise((resolve) => { setTimeout(resolve, BYE_WITHIN); });
-    const bye = this.phase === 'paired' ? this.#send(KIND.bye, new Uint8Array(), 'relay') : null;
-    void Promise.race([bye, late]).finally(() => this.#end('ended'));
+    void Promise.race([this.phase === 'paired' ? this.#bye() : null, late]).finally(() => this.#end('ended'));
   }
 
   /** The page is closing. Says so at once, so the other side doesn't have to work it out. */
@@ -115,6 +116,13 @@ export class Link {
     clearTimeout(this.#timer);
     this.#direct?.stop();
     this.#signal.stop();
+  }
+
+  /** Goes both ways, because either may be down. */
+  async #bye() {
+    const direct = this.#direct?.open ? this.#send(KIND.bye, new Uint8Array(), 'direct') : false;
+    const [relayed] = await Promise.all([this.#send(KIND.bye, new Uint8Array(), 'relay'), direct]);
+    if (!relayed || this.spent) await new Promise((resolve) => { setTimeout(resolve, BYE_LEAVES); });
   }
 
   #end(why: Ending) {
