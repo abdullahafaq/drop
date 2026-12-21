@@ -312,8 +312,10 @@ details[name] p { max-width: 44rem; padding-bottom: 1.25rem; color: var(--soft);
   .qr { max-width: 13.5rem; }
   .invite__text { justify-items: center; }
   .bento { grid-template-columns: 1fr; }
-  .item:has(.button) { grid-template-columns: auto 1fr; }
+  .item:has(.button:not([hidden])) { grid-template-columns: auto 1fr; }
   .item:has(.button:not([hidden])) .item__actions { grid-column: 2; }
+  .item__actions { gap: 0.25rem; }
+  .item__actions .icon-button { width: 2.5rem; margin-right: -0.25rem; }
   .foot__bricks { gap: 1.6cqi; }
   .fb { width: 9.5cqi; }
 }
