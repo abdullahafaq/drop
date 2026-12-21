@@ -24,6 +24,8 @@ export const RELAY = {
   leastCost: 8_192,
   perSecond: 2_000,
 } as const;
+/** What a sealed message of this many bytes takes from `maxBytes`. */
+export const relayCost = (bytes: number): number => Math.max(bytes, RELAY.leastCost);
 
 export const ICE_SERVERS = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 

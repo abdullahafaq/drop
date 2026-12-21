@@ -7,6 +7,7 @@
   <meta name="description" content="Send files, folders and text between any two devices with a link. End-to-end encrypted, checked with SHA-256, full quality. No app, no account, nothing stored.">
   <link rel="canonical" href="https://drop.iabd.dev/">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0a0a0c" media="(prefers-color-scheme: dark)">
@@ -70,7 +71,7 @@
           <div class="give" id="give">
             <span class="give__art" aria-hidden="true"><i data-icon="upload"></i></span>
             <p class="give__title" id="give-title">Drop anything here</p>
-            <p class="give__hint" id="give-hint">Files, folders, photos or a pasted screenshot</p>
+            <p class="give__hint" id="give-hint">Files, folders or photos. You can paste too.</p>
             <div class="give__actions">
               <button class="button button--main" type="button" id="pick-files"><i data-icon="files"></i>Choose files</button>
               <button class="button" type="button" id="pick-folder"><i data-icon="folder"></i>Folder</button>
@@ -81,12 +82,12 @@
           </div>
           <form class="write" id="write" hidden>
             <label class="hidden" for="text">Text to send</label>
-            <textarea id="text" rows="3" placeholder="Write or paste some text"></textarea>
+            <textarea id="text" rows="3" dir="auto" placeholder="Write or paste some text"></textarea>
             <button class="button button--main" type="submit"><i data-icon="up"></i>Send text</button>
           </form>
 
-          <section class="list" aria-labelledby="received-title"><header><h2 id="received-title">Sent to you</h2><button class="button button--small" type="button" id="all" hidden><i data-icon="download"></i>Download all</button></header><ol id="received"></ol></section>
-          <section class="list" aria-labelledby="sent-title"><h2 id="sent-title">From you</h2><ol id="sent"></ol></section>
+          <section class="list" aria-labelledby="received-title"><header><h2 id="received-title">Sent to you</h2><div class="list__tools"><button class="quiet" type="button" id="clear-received" hidden>Clear finished</button><label class="switch"><input type="checkbox" id="auto" role="switch" autocomplete="off">Auto-download</label><button class="button button--small" type="button" id="all" hidden><i data-icon="download"></i>Download all</button></div></header><ol id="received"></ol></section>
+          <section class="list" aria-labelledby="sent-title"><header><h2 id="sent-title">From you</h2><button class="quiet" type="button" id="clear-sent" hidden>Clear finished</button></header><ol id="sent"></ol></section>
         </div>
       </div>
     </section>

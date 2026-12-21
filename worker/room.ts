@@ -2,7 +2,7 @@
 // messages between them and can't read any that matter: files, names and text are sealed by the pages.
 // Nothing sent is ever stored; only who holds which seat is, until the room ends.
 import { DurableObject } from 'cloudflare:workers';
-import { RELAY, ROOM } from '../src/shared/config.ts';
+import { RELAY, relayCost, ROOM } from '../src/shared/config.ts';
 import { isToken, PROTOCOL } from '../src/shared/signal.ts';
 import type { Final, FromServer, Role, ToServer } from '../src/shared/signal.ts';
 import type { Env } from './index.ts';
@@ -60,7 +60,7 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(room.opened + ROOM.hours * 60 * MINUTE);
 
     const peer = this.#at(role === 'host' ? 'guest' : 'host');
-    this.#tell(ws, { t: 'hi', peer: peer ? seatOf(peer).instance : null });
+    this.#tell(ws, { t: 'hi', peer: peer ? seatOf(peer).instance : null, relayed: this.#relayed });
     this.#tell(peer, { t: 'peer', instance });
     return reply();
   }
@@ -107,7 +107,7 @@ export class Room extends DurableObject<Env> {
   #relay(from: WebSocket, to: WebSocket | undefined, data: ArrayBuffer) {
     if (data.byteLength > RELAY.maxFrame || !to) return;
     if (this.#relayed >= RELAY.maxBytes) { this.#tell(from, { t: 'spent' }); return; }
-    this.#relayed += Math.max(data.byteLength, RELAY.leastCost);
+    this.#relayed += relayCost(data.byteLength);
     if (this.#relayed - this.#noted >= NOTE_EVERY) {
       this.#noted = this.#relayed;
       void this.ctx.storage.put('relayed', this.#relayed);

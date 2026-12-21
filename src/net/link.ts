@@ -1,6 +1,6 @@
 // The secure connection to the other device. It pairs over the room server, then sends sealed messages
 // directly where the network allows and through the server where it doesn't.
-import { RELAY, ROOM, TRANSFER } from '../shared/config.ts';
+import { RELAY, relayCost, ROOM, TRANSFER } from '../shared/config.ts';
 import type { Final, FromServer, Handshake, Role } from '../shared/signal.ts';
 import { text, token, utf8 } from '../crypto/bytes.ts';
 import type { Bytes } from '../crypto/bytes.ts';
@@ -46,6 +46,8 @@ export class Link {
   phase: Phase = 'connecting';
   /** True once the server won't pass on any more for this room. */
   spent = false;
+  /** Bytes this room has sent through the server, both ways. */
+  relayed = 0;
   /** The same six digits on both devices, while they're paired. */
   compare = '';
   #keys: Keys | null = null;
@@ -72,7 +74,7 @@ export class Link {
     this.#on = on;
     this.#signal = new Signal(seat.room, seat.key, token(), {
       message: (m) => { void this.#steps.run(() => this.#hear(m)).catch(() => this.#fumble()); },
-      frame: (frame) => this.#receive('relay', frame),
+      frame: (frame) => { this.relayed += relayCost(frame.length); this.#receive('relay', frame); },
       lost: () => { this.#present = false; if (!this.#direct?.open) this.#setPhase(this.#keys ? 'away' : 'connecting'); },
       closed: (why) => this.#end(why === 'rejected' ? 'wrong' : why),
     });
@@ -136,7 +138,7 @@ export class Link {
 
   async #hear(m: FromServer) {
     switch (m.t) {
-      case 'hi': if (m.peer) this.#met(m.peer); else this.#setPhase(this.#keys ? 'away' : 'waiting'); break;
+      case 'hi': this.relayed = m.relayed; if (m.peer) this.#met(m.peer); else this.#setPhase(this.#keys ? 'away' : 'waiting'); break;
       case 'peer': this.#met(m.instance); break;
       case 'away':
         this.#present = false;
@@ -267,6 +269,7 @@ export class Link {
       if (route === 'direct') return (await this.#direct?.send(frame)) ?? false;
       if (!this.#signal.open) return false;
       this.#signal.sendFrame(frame);
+      this.relayed += relayCost(frame.length);
       return true;
     });
   }

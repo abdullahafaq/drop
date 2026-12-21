@@ -9,6 +9,7 @@ Send files, folders and text straight to another device. Open [drop.iabd.dev](ht
 - **Full quality.** Nothing is compressed or converted.
 - **Direct.** Devices connect to each other (WebRTC) where the network allows. Otherwise the sealed data passes through the server, which can't read it and doesn't store it.
 - **Picks up where it left off** when a connection drops, as long as both pages stay open.
+- **You choose.** Look inside a folder before you download it, pause and resume, or switch on automatic downloads.
 - No app, account, ads or trackers.
 
 ## Limits

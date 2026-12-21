@@ -4,7 +4,7 @@ import { TRANSFER } from '../shared/config.ts';
 import type { Storage, StoreReply } from './store.ts';
 import type { BundleInfo, Chunk, FileInfo, Message } from './protocol.ts';
 
-export type InState = 'offered' | 'queued' | 'receiving' | 'checking' | 'verified' | 'failed';
+export type InState = 'offered' | 'queued' | 'receiving' | 'paused' | 'checking' | 'verified' | 'failed';
 export type Problem = 'mismatch' | 'gone' | 'full';
 export interface InFile { info: FileInfo; state: InState; at: number; written: number; sha256: string | null; blob: Blob | null }
 export interface InBundle { info: BundleInfo; files: InFile[]; at: number; problem: Problem | null; unsaved?: boolean }
@@ -18,6 +18,8 @@ export class Inbox {
   readonly notes = new Map<number, InNote>();
   readonly #files = new Map<number, InFile>();
   readonly #active = new Map<number, Active>();
+  /** Paused halfway: what has arrived so far stays in the store. */
+  readonly #held = new Map<number, Active>();
   readonly #keys = new Map<number, Active>();
   #lastKey = 0;
   #queue: InFile[] = [];
@@ -33,6 +35,7 @@ export class Inbox {
   }
 
   get busy(): boolean { return this.#active.size > 0 || this.#queue.length > 0; }
+  get paused(): boolean { return this.#held.size > 0; }
 
   /** Bytes of everything that's here or on its way, and how much of that still has to arrive. */
   get space(): { held: number; owed: number } {
@@ -54,6 +57,23 @@ export class Inbox {
     }
     this.#next();
     if (bundle.files.every((f) => f.state === 'verified')) this.#complete(bundle);
+  }
+  /** Stops asking for more. Files that are only being checked carry on. */
+  pause(id: number): void {
+    const bundle = this.bundles.get(id);
+    if (!bundle) return;
+    this.#queue = this.#queue.filter((f) => f.info.bundle !== id);
+    for (const file of bundle.files) {
+      if (file.state !== 'queued' && file.state !== 'receiving') continue;
+      file.state = 'paused';
+      const a = this.#active.get(file.info.id);
+      if (a) { this.#active.delete(file.info.id); this.#held.set(file.info.id, a); }
+    }
+    this.#next(true);
+  }
+  resume(id: number): void {
+    for (const file of this.bundles.get(id)?.files ?? []) if (file.state === 'paused') { file.state = 'queued'; this.#queue.push(file); }
+    this.#next();
   }
   cancel(id: number): void {
     const bundle = this.bundles.get(id);
@@ -176,8 +196,8 @@ export class Inbox {
   }
   #again(a: Active) { a.turn = ++this.#turns; this.#want(); }
   #reset(file: InFile, state: InState) {
-    const a = this.#active.get(file.info.id);
-    if (a?.file === file) { this.#active.delete(file.info.id); this.#keys.delete(a.key); this.#store.discard(a.key); }
+    const a = this.#active.get(file.info.id) ?? this.#held.get(file.info.id);
+    if (a?.file === file) { this.#active.delete(file.info.id); this.#held.delete(file.info.id); this.#keys.delete(a.key); this.#store.discard(a.key); }
     Object.assign(file, { state, at: 0, written: 0, blob: null, sha256: null });
   }
   /** One file failing stops its whole bundle, so nobody ends up with half a folder. */
@@ -194,7 +214,9 @@ export class Inbox {
       const file = this.#queue.shift();
       if (!file) break;
       file.state = 'receiving';
-      const active: Active = { file, key: ++this.#lastKey, turn: ++this.#turns, confirmed: 0, expected: null };
+      // One that was paused goes on from where it stopped.
+      const active: Active = { ...(this.#held.get(file.info.id) ?? { file, key: ++this.#lastKey, confirmed: 0, expected: null }), turn: ++this.#turns };
+      this.#held.delete(file.info.id);
       this.#active.set(file.info.id, active);
       this.#keys.set(active.key, active);
       changed = true;
