@@ -9,7 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "vite build --watch & wrangler dev",
+    "dev": "wrangler dev",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json && tsc -p worker/tsconfig.json",
     "lint": "oxlint --deny-warnings src worker test e2e",
