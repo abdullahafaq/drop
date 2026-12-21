@@ -154,6 +154,23 @@ test('a third device is turned away, and reloading either page reconnects', asyn
   await expect((await device(browser, { path: link })).getByText('That link has expired')).toBeVisible();
 });
 
+test('a hiccup on the server doesn\'t stop a link from being made', async ({ browser }) => {
+  const page = await device(browser);
+  let failures = 0;
+  await page.route('**/api/rooms', (route) => (failures++ < 2 ? route.fulfill({ status: 500 }) : route.continue()));
+  await create(page);
+  await expect(page.locator('.code')).toBeVisible();
+  expect(failures).toBe(3);
+});
+
+test('the page loads nothing from anywhere else', async ({ page }) => {
+  const trouble: string[] = [];
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') trouble.push(m.text()); });
+  page.on('request', (r) => { if (new URL(r.url()).origin !== new URL(page.url()).origin && page.url() !== 'about:blank') trouble.push(r.url()); });
+  await page.goto('/', { waitUntil: 'networkidle' });
+  expect(trouble).toEqual([]);
+});
+
 test('the server refuses other sites and nonsense', async ({ request, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const key = 'a'.repeat(22);

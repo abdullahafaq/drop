@@ -6,6 +6,9 @@
   X-Frame-Options: DENY
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-site
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-write=(self), screen-wake-lock=(self), web-share=(self)
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-write=(self), screen-wake-lock=(self)
+# Keeps Cloudflare from adding its analytics script to the page.
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
 /assets/*
   Cache-Control: public, max-age=3600
