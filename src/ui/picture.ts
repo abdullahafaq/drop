@@ -15,14 +15,16 @@ export function picture(tile: HTMLElement, name: string, file: Blob | null | und
   if (!file || !KINDS.test(name) || file.size > LARGEST) return Promise.resolve();
   return line.run(async () => {
     const image = await createImageBitmap(file);
-    const canvas = h('canvas', { width: SIZE, height: SIZE });
-    const scale = SIZE / Math.min(image.width, image.height);
-    const [w, height] = [image.width * scale, image.height * scale];
-    const context = canvas.getContext('2d');
-    if (!context) return;
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(image, (SIZE - w) / 2, (SIZE - height) / 2, w, height);
-    image.close();
-    tile.replaceChildren(canvas);
+    try { tile.replaceChildren(shrink(image)); } finally { image.close(); }
   }).catch(() => { /* not a picture after all, so the icon stays */ });
+}
+function shrink(image: ImageBitmap): HTMLCanvasElement {
+  const canvas = h('canvas', { width: SIZE, height: SIZE });
+  const scale = SIZE / Math.min(image.width, image.height);
+  const [w, height] = [image.width * scale, image.height * scale];
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('no canvas');
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(image, (SIZE - w) / 2, (SIZE - height) / 2, w, height);
+  return canvas;
 }

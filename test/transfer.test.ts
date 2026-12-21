@@ -157,6 +157,20 @@ describe('files', () => {
     expect(bundle.files.map((f) => f.sha256)).toEqual(bundle.files.map(() => sha(data)));
     expect(inbox.paused).toBe(false);
   });
+  test('count as paused even if none of their files had started', async () => {
+    const { inbox, outbox } = devices({ slow: true });
+    const names = Array.from({ length: TRANSFER.filesAtOnce + 1 }, (_, i) => String(i));
+    outbox.add('first', true, names.map((n) => pick(n, noise(TRANSFER.windowRelay * 2))));
+    outbox.add('second', false, [pick('later', noise(10))]);
+    await until(() => inbox.bundles.size === 2);
+    const [first, second] = [...inbox.bundles.keys()] as [number, number];
+    inbox.download(first);
+    inbox.download(second);
+    inbox.pause(second);
+    expect(inbox.paused).toBe(true);
+    inbox.resume(second);
+    expect(inbox.paused).toBe(false);
+  });
   test('paused ones can be cancelled and fetched again', async () => {
     const { inbox, outbox, done } = devices({ slow: true });
     const data = noise(TRANSFER.windowRelay * 3);

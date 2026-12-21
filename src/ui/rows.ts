@@ -60,19 +60,20 @@ function frame(name: string, kind: IconName) {
 const iconFor = (b: OutBundle | InBundle): IconName => (b.info.folder ? 'folder' : kindOf(b.info.name));
 const contents = (b: OutBundle | InBundle) => (b.info.folder ? `${count(b.info.count, 'file')}, ` : '') + bytes(b.info.size);
 /** What's in a folder, to look through before downloading it. */
-function inside(bundle: OutBundle | InBundle): HTMLElement {
+function inside(bundle: OutBundle | InBundle) {
   const list = h('ul');
   const all = h('details', { class: 'proof inside' }, h('summary', {}, icon('files'), 'See what\'s inside', icon('chevron')), list);
-  // Only made when somebody looks, because a folder can have thousands of files.
-  all.addEventListener('toggle', () => {
-    if (!all.open || bundle.files.length < bundle.info.count) return;
+  /** Only once somebody looks, because a folder can have thousands of files, and only when all of them are known. */
+  const fill = () => {
+    if (!all.open || list.childElementCount || bundle.files.length < bundle.info.count) return;
     const top = `${bundle.info.name}/`;
     list.replaceChildren(
       ...bundle.files.slice(0, LISTED).map(({ info }) => h('li', {}, h('bdi', {}, info.path.startsWith(top) ? info.path.slice(top.length) : info.path), h('small', {}, bytes(info.size)))),
       ...(bundle.files.length > LISTED ? [h('li', {}, `and ${count(bundle.files.length - LISTED, 'more file')}`)] : []),
     );
-  });
-  return all;
+  };
+  all.addEventListener('toggle', fill);
+  return { element: all, fill };
 }
 /** The address, if that's all the text is. Only web pages: other kinds can run things. */
 function address(text: string): string | null {
@@ -94,7 +95,8 @@ export function sentRow(bundle: OutBundle, o: { state: () => 'connected' | 'wait
   const arrived = h('span', { class: 'seal', title: 'Arrived and verified' }, icon('check'));
   actions.append(remove, arrived);
   const check = fingerprint(bundle.info.folder, () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
-  element.append(...bundle.info.folder ? [inside(bundle)] : [], ...check.parts);
+  const contained = bundle.info.folder ? inside(bundle) : null;
+  element.append(...contained ? [contained.element] : [], ...check.parts);
   if (!bundle.info.folder) void picture(tile, bundle.info.name, bundle.files[0]?.file);
   const speed = new Speed();
   return {
@@ -139,12 +141,14 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; pause: 
   const share = o.share && button('Save to phone', 'share', o.share, { look: 'main', about: name });
   actions.append(...[get, resume, pause, stop, share, save].filter((b) => b !== null));
   const check = fingerprint(bundle.info.folder, () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
-  element.append(...bundle.info.folder ? [inside(bundle)] : [], ...check.parts);
+  const contained = bundle.info.folder ? inside(bundle) : null;
+  element.append(...contained ? [contained.element] : [], ...check.parts);
   let drawn = false;
   const speed = new Speed();
   return {
     element,
     update() {
+      contained?.fill();
       const states = new Set(bundle.files.map((f) => f.state));
       const verified = bundle.files.length === bundle.info.count && states.size === 1 && states.has('verified');
       const paused = states.has('paused');
