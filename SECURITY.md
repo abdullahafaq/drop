@@ -11,6 +11,8 @@ Please use [private vulnerability reporting](https://github.com/abdullahafaq/dro
 | The server, or anyone watching the network, reading files, names or text | Everything is sealed with AES-256-GCM before it leaves the page. The server never gets the secret. |
 | The server putting itself in the middle | Keys come from CPace, a password-authenticated key exchange over the secret in the link or code. Both sides prove they know it before anything is sent. |
 | Guessing the short code | One guess per attempt, and three wrong tries switch the code off. Someone who also knew which room to try would have about a 1 in 53,000 chance. The link's secret has 128 bits. |
+| Not trusting any of this | Under "End-to-end encrypted" both pages show six digits made from the key. If they're the same, nobody is in between. |
+| Strangers disturbing a room | Without the secret, someone who guesses a room's name can only take the second place for up to 20 seconds. They can't end the room. |
 | Changed, repeated or reordered messages | Each direction on each route has its own key and a counter that only goes up. |
 | Damaged files | The receiver hashes what it wrote and compares it with the sender's SHA-256. A file that differs is deleted. |
 | Hostile names and contents | Paths are cleaned, text is only ever shown as text, and files are always saved as plain data, never opened on this site. |

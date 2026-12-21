@@ -37,6 +37,7 @@ export class Water {
   #w = 0;
   #h = 0;
   #image: ImageData | null = null;
+  #height = new Float32Array();
   #colours: [number, number, number][] = [];
   readonly #still = matchMedia('(prefers-reduced-motion: reduce)');
   readonly #canvas: HTMLCanvasElement;
@@ -88,6 +89,7 @@ export class Water {
     this.#canvas.width = this.#w;
     this.#canvas.height = this.#h;
     this.#image = this.#context.createImageData(this.#w, this.#h);
+    this.#height = new Float32Array(this.#w * this.#h);
     this.#paint();
   }
 
@@ -124,7 +126,7 @@ export class Water {
     if (!this.#image || !this.#context || !low || !high) return;
     const { data } = this.#image;
     const [w, h, t] = [this.#w, this.#h, this.#time];
-    const height = new Float32Array(w * h);
+    const height = this.#height;
     // A slow swell, so the water is never quite flat.
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) height[y * w + x] = 0.045 + 0.05 * Math.sin(x * 0.043 + t * 0.35 + Math.sin(y * 0.037 - t * 0.22) * 1.7) * Math.sin(y * 0.051 - t * 0.27);

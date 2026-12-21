@@ -76,7 +76,8 @@ export class Room extends DurableObject<Env> {
     switch (message?.t) {
       case 'hs': this.#tell(peer, { t: 'hs', d: message.d }); break;
       case 'reject': if (role === 'host') await this.#reject(); break;
-      case 'end': await this.#end(); break;
+      // Only the host may end a room: a guest may be somebody who doesn't know the secret.
+      case 'end': if (role === 'host') await this.#end(); break;
       default:
     }
   }

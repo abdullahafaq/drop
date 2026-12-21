@@ -27,6 +27,8 @@ export class Direct {
   #attempt = 0;
   #failures = 0;
   #waiting: RTCIceCandidateInit[] = [];
+  /** Our own addresses, until the description they belong to has been sent. */
+  #early: DirectMessage[] | null = [];
   #timers = new Set<ReturnType<typeof setTimeout>>();
   readonly #offers: boolean;
   readonly #on: DirectEvents;
@@ -79,9 +81,9 @@ export class Direct {
     if (channel?.readyState !== 'open') return false;
     if (channel.bufferedAmount > HIGH) {
       await new Promise<void>((resolve) => {
-        const done = () => { channel.removeEventListener('bufferedamountlow', done); channel.removeEventListener('close', done); resolve(); };
-        channel.addEventListener('bufferedamountlow', done);
-        channel.addEventListener('close', done);
+        const over = ['bufferedamountlow', 'close', 'error'];
+        const done = () => { for (const name of over) channel.removeEventListener(name, done); resolve(); };
+        for (const name of over) channel.addEventListener(name, done);
       });
       if (channel.readyState !== 'open') return false;
     }
@@ -92,7 +94,7 @@ export class Direct {
     for (const timer of this.#timers) clearTimeout(timer);
     this.#timers.clear();
     const pc = this.#pc;
-    this.#pc = null; this.#channel = null; this.#waiting = [];
+    this.#pc = null; this.#channel = null; this.#waiting = []; this.#early = [];
     pc?.close();
   }
 
@@ -106,7 +108,11 @@ export class Direct {
     if (wasOpen) this.#on.lost();
     const pc = this.#pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     const attempt = this.#attempt;
-    pc.onicecandidate = ({ candidate: c }) => { if (c && pc === this.#pc) this.#on.signal({ t: 'ice', attempt, candidate: c.candidate, mid: c.sdpMid, line: c.sdpMLineIndex }); };
+    pc.onicecandidate = ({ candidate: c }) => { 
+      if (!c || pc !== this.#pc) return;
+      const message: DirectMessage = { t: 'ice', attempt, candidate: c.candidate, mid: c.sdpMid, line: c.sdpMLineIndex };
+      if (this.#early) this.#early.push(message); else this.#on.signal(message);
+    };
     pc.onconnectionstatechange = () => {
       if (pc !== this.#pc) return;
       if (pc.connectionState === 'failed') this.#fail();
@@ -119,6 +125,8 @@ export class Direct {
     const local = pc.localDescription;
     if (pc !== this.#pc || !local || (local.type !== 'offer' && local.type !== 'answer')) return;
     this.#on.signal({ t: 'sdp', attempt: this.#attempt, type: local.type, sdp: local.sdp });
+    for (const message of this.#early ?? []) this.#on.signal(message);
+    this.#early = null;
   }
   async #addWaiting(pc: RTCPeerConnection) { for (const c of this.#waiting.splice(0)) await pc.addIceCandidate(c); }
 

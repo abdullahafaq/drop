@@ -45,7 +45,11 @@ npm run check   # types, lint, tests, build
 npm run e2e     # two real browsers (first time: npx playwright install chromium)
 ```
 
-To host your own copy, change `routes` in `wrangler.jsonc` to your domain (and the domain in `public/_headers` and `index.html`), then run `npm run deploy`.
+To host your own copy:
+
+1. In `wrangler.jsonc`, change `name` and `routes`.
+2. Replace `drop.iabd.dev` in `index.html`, `public/_headers`, `public/robots.txt` and `public/sitemap.xml`.
+3. Run `npm run deploy`.
 
 ## License
 

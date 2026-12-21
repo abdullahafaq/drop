@@ -32,9 +32,12 @@ export function button(label: string, name: IconName, act: () => void, o: { look
   return b;
 }
 /** A button that says for a moment that it worked. */
-export function copyButton(label: string, value: () => string, name = 'button'): HTMLButtonElement {
-  const show = (name: IconName, text: string) => button.replaceChildren(icon(name), h('span', {}, text));
-  const button = h('button', { type: 'button', class: name });
+export function copyButton(label: string, value: () => string, look = 'button'): HTMLButtonElement {
+  const show = (name: IconName, text: string) => {
+    button.replaceChildren(icon(name), h('span', { class: look === 'icon-button' ? 'hidden' : '' }, text));
+    if (look === 'icon-button') button.title = text;
+  };
+  const button = h('button', { type: 'button', class: look });
   show('copy', label);
   let back: ReturnType<typeof setTimeout>;
   button.addEventListener('click', () => {

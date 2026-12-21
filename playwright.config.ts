@@ -12,5 +12,5 @@ export default defineConfig({
   retries: process.env['CI'] ? 1 : 0,
   reporter: 'line',
   use: { baseURL, acceptDownloads: true, trace: 'retain-on-failure' },
-  ...(process.env['BASE_URL'] ? {} : { webServer: { command: `npx wrangler dev --port ${PORT} --inspector-port 0`, url: baseURL, reuseExistingServer: true, timeout: 60_000 } }),
+  ...(process.env['BASE_URL'] ? {} : { webServer: { command: `node e2e/serve.mjs ${PORT}`, url: baseURL, reuseExistingServer: true, timeout: 60_000 } }),
 });
