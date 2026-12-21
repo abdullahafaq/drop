@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en" data-phase="idle" data-tab="send">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Drop: send files straight to another device</title>
+  <meta name="description" content="Send files, folders and text between any two devices with a link. End-to-end encrypted, checked with SHA-256, full quality. No app, no account, nothing stored.">
+  <link rel="canonical" href="https://drop.iabd.dev/">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="theme-color" content="#fbfbfd" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a0a0c" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Drop: send files straight to another device">
+  <meta property="og:description" content="Files, folders and text between any two devices. End-to-end encrypted, full quality, no account.">
+  <meta property="og:url" content="https://drop.iabd.dev/">
+  <meta property="og:image" content="https://drop.iabd.dev/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <script src="/theme.js"></script>
+  <script type="module" src="/src/main.ts"></script>
+</head>
+<body>
+  <canvas class="water" id="water" aria-hidden="true"></canvas>
+  <header class="top">
+    <a class="brand" href="/" id="top"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M10 6h20c15 0 26 11 26 26S45 58 30 58H10zM30 16.500s-11 11.800-11 20a11 11 0 0 0 22 0c0-8.200-11-20-11-20z"/></svg>Drop</a>
+    <nav class="top__nav" aria-label="Page">
+      <a href="#how"><span>How it works</span></a>
+      <a href="https://github.com/abdullahafaq/drop"><i data-icon="code"></i><span>Source</span></a>
+      <div class="theme" role="group" aria-label="Theme">
+        <button type="button" data-theme-choice="system" aria-label="Match system" title="Match system"><i data-icon="monitor"></i></button>
+        <button type="button" data-theme-choice="light" aria-label="Light" title="Light"><i data-icon="sun"></i></button>
+        <button type="button" data-theme-choice="dark" aria-label="Dark" title="Dark"><i data-icon="moon"></i></button>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div class="intro">
+        <h1 id="title">Drop it here. Get&nbsp;it&nbsp;there.</h1>
+        <p>Send files, folders and text straight to another device. Encrypted, full quality, no account.</p>
+      </div>
+
+      <div class="shell">
+        <div class="glow" aria-hidden="true"></div>
+        <div class="box" id="box">
+          <div class="tabs" role="group" aria-label="What do you want to do?">
+            <button type="button" data-tab-choice="send" aria-pressed="true"><i data-icon="up"></i>Send</button>
+            <button type="button" data-tab-choice="receive" aria-pressed="false"><i data-icon="down"></i>Receive</button>
+          </div>
+
+          <header class="link">
+            <div class="wire" aria-hidden="true"><span class="node" id="me"></span><span class="wire__line"></span><span class="node"><i data-icon="other"></i></span></div>
+            <p class="status" id="status" role="status"></p>
+            <button class="icon-button" type="button" id="end" aria-label="Disconnect" title="Disconnect"><i data-icon="close"></i></button>
+          </header>
+
+          <div class="stage" id="stage"></div>
+
+          <div class="give" id="give">
+            <span class="give__art" aria-hidden="true"><i data-icon="upload"></i></span>
+            <p class="give__title" id="give-title">Drop anything here</p>
+            <p class="give__hint" id="give-hint">Files, folders, photos or a pasted screenshot</p>
+            <div class="give__actions">
+              <button class="button button--main" type="button" id="pick-files"><i data-icon="files"></i>Choose files</button>
+              <button class="button" type="button" id="pick-folder"><i data-icon="folder"></i>Folder</button>
+              <button class="button" type="button" id="open-write" aria-expanded="false" aria-controls="write"><i data-icon="text"></i>Text</button>
+            </div>
+            <input type="file" id="files" multiple hidden>
+            <input type="file" id="folder" webkitdirectory hidden>
+          </div>
+          <form class="write" id="write" hidden>
+            <label class="hidden" for="text">Text to send</label>
+            <textarea id="text" rows="3" placeholder="Write or paste some text"></textarea>
+            <button class="button button--main" type="submit"><i data-icon="up"></i>Send text</button>
+          </form>
+
+          <section class="list" aria-labelledby="received-title"><h2 id="received-title">Sent to you</h2><ol id="received"></ol></section>
+          <section class="list" aria-labelledby="sent-title"><h2 id="sent-title">From you</h2><ol id="sent"></ol></section>
+        </div>
+      </div>
+    </section>
+
+    <section class="how" id="how" aria-labelledby="how-title">
+      <h2 id="how-title">Sealed on your device, opened on theirs</h2>
+      <div class="bento">
+        <article class="card card--wide">
+          <div class="art art--route" aria-hidden="true"><canvas class="water water--small" id="route-water"></canvas><span class="node node--big"><i data-icon="laptop"></i></span><span class="art__line"><span class="art__file"><i data-icon="image"></i></span></span><span class="node node--big"><i data-icon="phone"></i></span></div>
+          <h3>From one device to the other</h3>
+          <p>The two devices connect directly where the network allows. Where it doesn't, the encrypted data passes through our server without being kept.</p>
+        </article>
+        <article class="card">
+          <div class="art art--key" aria-hidden="true"><code>#BCDF.<b>kV9x2Lq…</b></code><span><i data-icon="lock"></i>Stays in your browser</span></div>
+          <h3>Only you two hold the key</h3>
+          <p>It's in the last part of the link, which browsers never send to a server. Everything is sealed with AES-256.</p>
+        </article>
+        <article class="card">
+          <div class="art art--match" aria-hidden="true"><span><i data-icon="up"></i><code>9f2c…e81b</code></span><span><i data-icon="down"></i><code>9f2c…e81b</code></span><b><i data-icon="check"></i></b></div>
+          <h3>Exactly what was sent</h3>
+          <p>Nothing is compressed. A file is only saved if its SHA-256 fingerprint matches the sender's.</p>
+        </article>
+        <div class="card card--wide card--list">
+          <details name="more"><summary>Do both pages have to stay open?<i data-icon="chevron"></i></summary><p>Yes, until everything has arrived. Nothing is stored in between, so there's nothing to collect later. If a connection drops, the transfer carries on when it's back.</p></details>
+          <details name="more"><summary>How big can files be?<i data-icon="chevron"></i></summary><p>There's no fixed limit on a direct connection, as long as the receiving device has enough free space. Through our server, one link can send about 2 GB. Several gigabytes work best on a computer.</p></details>
+          <details name="more" id="privacy"><summary>What does the server know?<i data-icon="chevron"></i></summary><p>That two devices are connected, their network addresses while they are, and how much encrypted data it passed on. It never sees files, names or text, and it deletes the room afterwards. There are no accounts, cookies, ads or trackers. When you connect directly, the other person's device can see your network address.</p></details>
+          <details name="more"><summary>Who can open my link?<i data-icon="chevron"></i></summary><p>Whoever has it, so send it only to the person it's for. It joins two devices, and anyone after that is turned away.</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="foot__plate">
+      <div class="foot__bricks" aria-hidden="true"><span class="fb"></span><span class="fb fb--long"></span><span class="fb"></span><span class="fb"></span><span class="fb fb--long"></span><span class="fb"></span><span class="fb"></span><span class="fb"></span></div>
+      <p class="foot__word" aria-hidden="true">Dr<span>op</span></p>
+      <div class="foot__row">
+        <nav class="foot__links" aria-label="Footer">
+          <a href="https://tools.iabd.dev">More free tools</a>
+          <a href="https://github.com/abdullahafaq/drop">Source code</a>
+          <a href="#privacy">Privacy</a>
+          <a href="https://github.com/abdullahafaq/drop/blob/main/SECURITY.md">Security</a>
+        </nav>
+        <p class="foot__credit">Maintained by <a href="https://byabd.com">byabd.com</a></p>
+        <a class="foot__top" href="#top">Back to top<i data-icon="up"></i></a>
+      </div>
+    </div>
+  </footer>
+  <noscript><p class="noscript">Drop needs JavaScript, because the encryption happens in your browser.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# Drop
+
+![Drop it here. Get it there.](public/og.png)
+
+Send files, folders and text straight to another device. Open [drop.iabd.dev](https://drop.iabd.dev), add your files, and open the link (or scan the QR code, or type the short code) on the other side.
+
+- **End-to-end encrypted.** AES-256-GCM, with keys only the two devices have.
+- **Checked.** A file is only saved if its SHA-256 matches the sender's, and you can see the hash.
+- **Full quality.** Nothing is compressed or converted.
+- **Direct.** Devices connect to each other (WebRTC) where the network allows. Otherwise the sealed data passes through the server, which can't read it and doesn't store it.
+- **Picks up where it left off** when a connection drops, as long as both pages stay open.
+- No app, account, ads or trackers.
+
+## Limits
+
+- Both pages have to be open at the same time.
+- A link joins two devices and lasts up to 12 hours.
+- Received files need free space in the browser's private storage before they're saved. Where a browser has none (some private windows), they're held in memory, up to 1 GB.
+- Without a direct connection, one link can send about 2 GB through the server.
+- As with every web app, you trust the site to serve the code that's published here. [SECURITY.md](SECURITY.md) says more.
+
+## How it's built
+
+TypeScript without a framework, on Cloudflare Workers.
+
+| Folder | What's in it |
+| --- | --- |
+| `src/crypto` | Key exchange (CPace), sealed messages, links and codes |
+| `src/net` | Room connection, direct connection, and the secure link on top of both |
+| `src/transfer` | What's offered, what's fetched, storage and checking |
+| `src/ui` | The page, and the dithered water behind it |
+| `src/shared` | Limits and message types used by the page and the server |
+| `worker` | The room server: introduces two devices and passes on sealed messages |
+
+[docs/PROTOCOL.md](docs/PROTOCOL.md) describes every step, from the link to the last byte.
+
+## Run it
+
+You need Node 22 or later.
+
+```sh
+npm install
+npm run dev     # http://localhost:8787
+npm run check   # types, lint, tests, build
+npm run e2e     # two real browsers (first time: npx playwright install chromium)
+```
+
+To host your own copy, change `routes` in `wrangler.jsonc` to your domain (and the domain in `public/_headers` and `index.html`), then run `npm run deploy`.
+
+## License
+
+[MIT](LICENSE). Made by [byabd](https://byabd.com).

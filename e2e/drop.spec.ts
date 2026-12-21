@@ -1,0 +1,179 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
+
+const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+const file = (name: string, buffer: Buffer) => ({ name, mimeType: 'application/octet-stream', buffer });
+
+async function device(browser: Browser, o: { relay?: boolean; path?: string } = {}): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  page.on('pageerror', (error) => { throw error; });
+  await page.addInitScript((relay) => {
+    // The real clipboard is shared by everything on this computer, other tests included.
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => { copied = t; }, readText: async () => copied } });
+    if (relay) { Reflect.deleteProperty(globalThis, 'RTCPeerConnection'); return; }
+    // Lets a test cut the direct connection.
+    const all: RTCPeerConnection[] = [];
+    const Real = RTCPeerConnection;
+    Object.assign(globalThis, { cut: () => { for (const pc of all.splice(0)) pc.close(); }, RTCPeerConnection: class extends Real { constructor(c?: RTCConfiguration) { super(c); all.push(this); } } });
+  }, o.relay ?? false);
+  await page.goto(o.path ?? '/');
+  return page;
+}
+const create = async (page: Page) => {
+  await page.getByRole('button', { name: 'Receive' }).click();
+  await page.getByRole('button', { name: 'Create a link' }).click();
+};
+const linkOf = async (host: Page) => {
+  await host.getByRole('button', { name: 'Copy link' }).click();
+  return host.evaluate(() => navigator.clipboard.readText());
+};
+const connected = (page: Page, how: RegExp | string = /Connected/) => expect(page.getByRole('status')).toHaveText(how, { timeout: 20_000 });
+async function pair(browser: Browser, o: { relay?: boolean } = {}) {
+  const host = await device(browser, o);
+  await create(host);
+  const link = await linkOf(host);
+  const guest = await device(browser, { ...o, path: link });
+  await Promise.all([connected(host), connected(guest)]);
+  return { host, guest, link };
+}
+async function fetchFile(page: Page, name: string) {
+  const saved = page.waitForEvent('download', { timeout: 35_000 });
+  await page.getByRole('button', { name: `Download: ${name}` }).click();
+  const d = await saved;
+  return { name: d.suggestedFilename(), data: await readFile(await d.path()) };
+}
+
+test('a file goes over a direct connection and arrives byte for byte', async ({ browser }) => {
+  const host = await device(browser);
+  const data = randomBytes(20_000_000);
+  await host.locator('#files').setInputFiles(file('Holiday film.mp4', data)); // adding a file makes the link
+  const link = await linkOf(host);
+  const guest = await device(browser, { path: link });
+  await Promise.all([connected(host, 'Connected directly, encrypted'), connected(guest, 'Connected directly, encrypted')]);
+  expect(guest.url()).not.toContain('#');
+  const got = await fetchFile(guest, 'Holiday film.mp4');
+  expect(got.name).toBe('Holiday film.mp4');
+  expect(sha(got.data)).toBe(sha(data));
+  await guest.getByText('Verified with SHA-256').click();
+  await expect(guest.locator('.proof code')).toHaveText(sha(data));
+  await expect(host.getByText('arrived and verified')).toBeVisible();
+});
+
+test('without a direct connection it goes through the server, which only sees sealed data', async ({ browser }) => {
+  const host = await device(browser, { relay: true });
+  const seen: Buffer[] = [];
+  host.on('websocket', (ws) => ws.on('framesent', ({ payload }) => { seen.push(Buffer.from(payload)); }));
+  await create(host);
+  const link = await linkOf(host);
+  const guest = await device(browser, { relay: true, path: link });
+  await connected(guest, 'Connected through our server, encrypted');
+  const data = Buffer.concat([Buffer.from('FINDME-CONTENT'), randomBytes(6_000_000)]);
+  await host.locator('#files').setInputFiles(file('FINDME-NAME.bin', data));
+  const got = await fetchFile(guest, 'FINDME-NAME.bin');
+  expect(sha(got.data)).toBe(sha(data));
+  const wire = Buffer.concat(seen);
+  expect(wire.length).toBeGreaterThan(data.length);
+  expect(wire.includes('FINDME')).toBe(false);
+  expect(wire.includes(link.split('.').at(-1)!)).toBe(false);
+});
+
+test('a transfer survives losing its direct connection', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  await connected(guest, 'Connected directly, encrypted');
+  const data = randomBytes(45_000_000);
+  await host.locator('#files').setInputFiles(file('big.bin', data));
+  const got = fetchFile(guest, 'big.bin');
+  await expect.poll(() => guest.locator('progress').evaluate((p: HTMLProgressElement) => p.value), { intervals: [5] }).toBeGreaterThan(0.02);
+  await host.evaluate(() => (globalThis as unknown as { cut: () => void }).cut());
+  expect(sha((await got).data)).toBe(sha(data));
+});
+
+test('a folder arrives as a zip with everything in it', async ({ browser }, info) => {
+  const { host, guest } = await pair(browser);
+  const root = join(info.outputDir, 'Trip');
+  await mkdir(join(root, 'day 1'), { recursive: true });
+  await Promise.all([writeFile(join(root, 'day 1', 'a.txt'), 'first'), writeFile(join(root, 'b.txt'), 'second'), writeFile(join(root, 'empty'), '')]);
+  await host.locator('#folder').setInputFiles(root);
+  const got = await fetchFile(guest, 'Trip');
+  expect(got.name).toBe('Trip.zip');
+  for (const part of ['Trip/day 1/a.txt', 'first', 'Trip/b.txt', 'second', 'Trip/empty']) expect(got.data.includes(part)).toBe(true);
+});
+
+test('text goes both ways and is never treated as a page', async ({ browser }) => {
+  const { host, guest } = await pair(browser);
+  const nasty = '<img src=x onerror="document.title=1"> مرحبا 👋';
+  for (const [from, to] of [[host, guest], [guest, host]] as const) {
+    await from.getByRole('button', { name: 'Text', exact: true }).click();
+    await from.getByLabel('Text to send').fill(nasty);
+    await from.getByRole('button', { name: 'Send text' }).click();
+    await expect(to.locator('#received').getByText(nasty)).toBeVisible();
+    expect(await to.locator('#received img').count()).toBe(0);
+  }
+});
+
+test('the short code works, and three wrong tries switch it off but not the link', async ({ browser }) => {
+  const host = await device(browser);
+  await create(host);
+  const code = (await host.locator('.code').textContent())!;
+  const link = await linkOf(host);
+  const wrong = code.slice(0, -1) + (code.endsWith('B') ? 'C' : 'B');
+  const type = async (typed: string) => {
+    const page = await device(browser);
+    await page.getByRole('button', { name: 'Receive' }).click();
+    await page.getByLabel('Enter the code').fill(typed);
+    return page;
+  };
+  for (let i = 0; i < 3; i++) await expect((await type(wrong)).getByText('That code isn\'t right')).toBeVisible();
+  await expect((await type(code)).getByText('That code was switched off')).toBeVisible();
+  await expect(host.getByText('The link still works')).toBeVisible();
+  await connected(await device(browser, { path: link }));
+  await connected(host);
+
+  const other = await device(browser);
+  await create(other);
+  await connected(await type((await other.locator('.code').textContent())!.toLowerCase().replace('-', ' ')));
+});
+
+test('a third device is turned away, and reloading either page reconnects', async ({ browser }) => {
+  const { host, guest, link } = await pair(browser);
+  await expect((await device(browser, { path: link })).getByText('Two devices are already connected')).toBeVisible();
+  for (const page of [guest, host]) {
+    await page.reload();
+    await Promise.all([connected(host), connected(guest)]);
+  }
+  await guest.locator('#files').setInputFiles(file('back.txt', Buffer.from('still works')));
+  expect((await fetchFile(host, 'back.txt')).data.toString()).toBe('still works');
+  await guest.close();
+  await expect(host.getByRole('status')).toHaveText('They\'re offline');
+  await host.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(host.getByText('Disconnected')).toBeVisible();
+  await expect((await device(browser, { path: link })).getByText('That link has expired')).toBeVisible();
+});
+
+test('the server refuses other sites and nonsense', async ({ request, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const key = 'a'.repeat(22);
+  expect((await request.post('/api/rooms', { data: { key } })).status()).toBe(403);
+  expect((await request.post('/api/rooms', { data: { key }, headers: { Origin: 'https://evil.example' } })).status()).toBe(403);
+  expect((await request.post('/api/rooms', { data: { key: 'short' }, headers: { Origin: origin } })).status()).toBe(400);
+  expect((await request.post('/api/rooms', { data: 'x'.repeat(5000), headers: { Origin: origin } })).status()).toBe(413);
+  expect((await request.get('/api/rooms/BCDF/ws', { headers: { Origin: origin } })).status()).toBe(426);
+  expect((await request.get('/api/other', { headers: { Origin: origin } })).status()).toBe(404);
+  const headers = (await request.get('/')).headers();
+  expect(headers['content-security-policy']).toContain("default-src 'none'");
+  expect(headers['referrer-policy']).toBe('no-referrer');
+});
+
+test('fits a small phone', async ({ browser }) => {
+  const page = await (await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true })).newPage();
+  await page.goto('/');
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  expect(await fits()).toBe(true);
+  await create(page);
+  await expect(page.locator('.code')).toBeVisible();
+  expect(await fits()).toBe(true);
+});

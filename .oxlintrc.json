@@ -1,0 +1,6 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc"],
+  "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
+  "rules": { "no-await-in-loop": "off", "no-underscore-dangle": "off", "no-shadow": "off", "unicorn/consistent-function-scoping": "off", "unicorn/require-post-message-target-origin": "off", "unicorn/prefer-add-event-listener": "off" }
+}

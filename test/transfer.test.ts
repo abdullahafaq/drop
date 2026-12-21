@@ -1,0 +1,182 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, test } from 'vitest';
+import type { Bytes } from '../src/crypto/bytes.ts';
+import { TRANSFER } from '../src/shared/config.ts';
+import { Inbox } from '../src/transfer/inbox.ts';
+import type { InBundle } from '../src/transfer/inbox.ts';
+import { cleanName, cleanPath, unique } from '../src/transfer/names.ts';
+import { Outbox } from '../src/transfer/outbox.ts';
+import type { Picked, Wire } from '../src/transfer/outbox.ts';
+import { batches, decode, encode } from '../src/transfer/protocol.ts';
+import type { StoreReply } from '../src/transfer/store.ts';
+
+const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+const noise = (length: number, seed = 1): Bytes => {
+  const out = new Uint8Array(length);
+  let x = seed;
+  for (let i = 0; i < length; i++) { x = (Math.imul(x, 1_103_515_245) + 12_345) >>> 0; out[i] = x >>> 16; }
+  return out;
+};
+const pick = (path: string, data: Bytes): Picked => ({ path, file: new File([data], path.split('/').at(-1)!) });
+const settle = () => new Promise((resolve) => { setTimeout(resolve, 1); });
+
+/** Two devices joined by a wire that can lose messages, with a store in memory. */
+function devices(o: { lose?: () => boolean; full?: boolean; slow?: boolean; bend?: (b: Bytes) => Bytes } = {}) {
+  const lose = o.lose ?? (() => false);
+  const done: InBundle[] = [];
+  const parts = new Map<number, Bytes[]>();
+  const reply = (m: StoreReply) => { void Promise.resolve().then(() => inbox.stored(m)); };
+  const inbox: Inbox = new Inbox({
+    store: {
+      write(id, at, data) {
+        if (o.full) { reply({ t: 'failed', id, full: true }); return; }
+        const list = parts.get(id) ?? [];
+        parts.set(id, [...list, data]);
+        reply({ t: 'written', id, at: at + data.length });
+      },
+      finish(id) {
+        const all = Buffer.concat(parts.get(id) ?? []);
+        reply({ t: 'finished', id, size: all.length, sha256: sha(all), file: new Blob([all]) });
+      },
+      discard: (id) => { parts.delete(id); },
+    },
+    send: (m) => { const b = encode(m); void Promise.resolve().then(() => { if (!lose()) outbox.hear(decode(b) as never); }); },
+    changed: () => {},
+    complete: (b) => done.push(b),
+  });
+  const deliver = async (b: Bytes) => { await Promise.resolve(); if (!lose()) inbox.hear(decode(o.bend ? o.bend(b) : b)); return true; };
+  const wire: Wire = { send: (m) => deliver(encode(m)), sendChunk: deliver, clear: async () => { if (o.slow) await settle(); return true; }, window: TRANSFER.windowRelay };
+  const outbox: Outbox = new Outbox(wire, () => {});
+  return { inbox, outbox, done };
+}
+async function until(check: () => boolean, nudge = () => {}) {
+  for (let i = 0; i < 3_000; i++) { if (check()) return; if (i % 20 === 19) nudge(); await settle(); }
+  throw new Error('never happened');
+}
+
+describe('files', () => {
+  test('arrive byte for byte, whatever their size', async () => {
+    const { inbox, outbox, done } = devices();
+    const sizes = [0, 1, TRANSFER.chunk - 1, TRANSFER.chunk, TRANSFER.chunk + 1, 5_000_000];
+    const data = sizes.map((n, i) => noise(n, i + 1));
+    outbox.add('Trip', true, data.map((d, i) => pick(`Trip/${i}.bin`, d)));
+    await until(() => inbox.bundles.size === 1);
+    const [bundle] = [...inbox.bundles.values()];
+    expect(outbox.busy).toBe(false); // nothing moves until it's asked for
+    inbox.download(bundle!.info.id);
+    await until(() => done.length === 1);
+    for (const [i, f] of bundle!.files.entries()) {
+      expect(f.sha256).toBe(sha(data[i]!));
+      expect(new Uint8Array(await f.blob!.arrayBuffer())).toEqual(data[i]);
+    }
+    await until(() => [...outbox.bundles.values()][0]!.files.every((f) => f.saved));
+    expect(outbox.busy).toBe(false);
+  });
+
+  test('survive a connection that keeps losing messages', async () => {
+    let n = 0;
+    const { inbox, outbox, done } = devices({ lose: () => ++n % 11 === 0 });
+    const data = noise(3_000_000);
+    outbox.add('big.bin', false, [pick('big.bin', data)]);
+    const again = () => { void outbox.resync(); inbox.resync(); };
+    await until(() => [...inbox.bundles.values()][0]?.files.length === 1, again);
+    inbox.download([...inbox.bundles.keys()][0]!);
+    await until(() => done.length === 1, again);
+    expect(done[0]!.files[0]!.sha256).toBe(sha(data));
+  });
+
+  test('that arrive changed are never accepted', async () => {
+    const { inbox, outbox, done } = devices({ bend: (b) => { if (b[0] === 1) { b = b.slice(); b[100]! ^= 1; } return b; } });
+    outbox.add('a', false, [pick('a', noise(200_000))]);
+    await until(() => inbox.bundles.size === 1);
+    const bundle = [...inbox.bundles.values()][0]!;
+    inbox.download(bundle.info.id);
+    await until(() => bundle.problem !== null);
+    expect(bundle.problem).toBe('mismatch');
+    expect(bundle.files[0]!.blob).toBeNull();
+    expect(done).toHaveLength(0);
+  });
+
+  test('say so when the disk is full or the original is gone', async () => {
+    const full = devices({ full: true });
+    full.outbox.add('a', false, [pick('a', noise(10))]);
+    await until(() => full.inbox.bundles.size === 1);
+    const bundle = [...full.inbox.bundles.values()][0]!;
+    full.inbox.download(bundle.info.id);
+    await until(() => bundle.problem === 'full');
+
+    const gone = devices();
+    const file = new File([noise(10)], 'a');
+    file.slice = () => { throw new DOMException('gone', 'NotReadableError'); };
+    gone.outbox.add('a', false, [{ path: 'a', file }]);
+    await until(() => gone.inbox.bundles.size === 1);
+    const lost = [...gone.inbox.bundles.values()][0]!;
+    gone.inbox.download(lost.info.id);
+    await until(() => lost.problem === 'gone');
+  });
+
+  test('can be cancelled and fetched again', async () => {
+    const { inbox, outbox, done } = devices({ slow: true });
+    const data = noise(4_000_000);
+    outbox.add('a', false, [pick('a', data)]);
+    await until(() => inbox.bundles.size === 1);
+    const bundle = [...inbox.bundles.values()][0]!;
+    inbox.download(bundle.info.id);
+    await until(() => bundle.files[0]!.at > 0);
+    inbox.cancel(bundle.info.id);
+    await until(() => !outbox.busy);
+    expect(bundle.files[0]!.state).toBe('offered');
+    inbox.download(bundle.info.id);
+    await until(() => done.length === 1);
+    expect(bundle.files[0]!.sha256).toBe(sha(data));
+  });
+
+  test('received earlier stay when the other page is reloaded', async () => {
+    const { inbox, outbox, done } = devices();
+    outbox.add('a', false, [pick('a', noise(10))]);
+    outbox.say('hello');
+    await until(() => inbox.bundles.size === 1 && inbox.notes.size === 1);
+    inbox.download([...inbox.bundles.keys()][0]!);
+    await until(() => done.length === 1);
+    outbox.add('b', false, [pick('b', noise(10))]);
+    await until(() => inbox.bundles.size === 2);
+    inbox.forget();
+    expect([...inbox.bundles.values()].map((b) => b.info.name)).toEqual(['a']);
+    outbox.forget();
+    await outbox.resync();
+    await until(() => inbox.bundles.size === 3);
+  });
+});
+
+describe('names from the other device', () => {
+  test('can\'t escape their folder or disguise themselves', () => {
+    expect(cleanPath('../../etc/passwd')).toBe('etc/passwd');
+    expect(cleanPath('/a//b/./c')).toBe('a/b/c');
+    expect(cleanPath('..\\..\\win.ini')).toBe('win.ini');
+    expect(cleanName('photo\u202Egpj.exe')).toBe('photogpj.exe');
+    expect(cleanName('a/b:c')).toBe('a_b_c');
+    expect(cleanName('..')).toBe('file');
+    expect(cleanName('CON.txt')).toBe('_CON.txt');
+    expect(cleanName('x'.repeat(400) + '.jpeg')).toMatch(/^x{250}\.jpeg$/);
+    expect(cleanName('صورة 📷.png')).toBe('صورة 📷.png');
+  });
+  test('stay unique', () => {
+    expect(unique(['a.jpg', 'A.jpg', 'a.jpg', '.env', 'd/a.jpg'])).toEqual(['a.jpg', 'A (2).jpg', 'a (3).jpg', '.env', 'd/a.jpg']);
+  });
+});
+
+describe('messages', () => {
+  const read = (value: unknown) => decode(new Uint8Array([0, ...new TextEncoder().encode(JSON.stringify(value))]));
+  test('that don\'t fit are refused', () => {
+    for (const bad of [null, [], {}, { t: 'x' }, { t: 'got', id: -1, turn: 0, at: 0 }, { t: 'got', id: 1.5, turn: 0, at: 0 },
+      { t: 'done', id: 1, turn: 1, sha256: 'xyz' }, { t: 'note', id: 1, text: 'x'.repeat(TRANSFER.noteLength + 1) },
+      { t: 'want', version: 1, files: Array.from({ length: TRANSFER.filesAtOnce + 1 }, () => ({ id: 1, turn: 1, from: 0 })) }]) expect(() => read(bad), JSON.stringify(bad)?.slice(0, 60)).toThrow();
+    expect(() => decode(new Uint8Array([7, 1]))).toThrow();
+  });
+  test('stay under the size limit for huge folders', () => {
+    const items = Array.from({ length: 2_000 }, (_, i) => ({ path: `${'é'.repeat(200)}${i}` }));
+    const parts = [...batches(items)];
+    expect(parts.flat()).toEqual(items);
+    for (const p of parts) expect(new TextEncoder().encode(JSON.stringify(p)).length).toBeLessThan(41_000);
+  });
+});
