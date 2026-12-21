@@ -4,7 +4,8 @@ import type { Bytes } from '../crypto/bytes.ts';
 import type { StoreJob, StoreReply } from './store.ts';
 
 interface SyncHandle { write(data: Bytes, options: { at: number }): number; flush(): void; close(): void }
-interface Entry { at: number; hash: ReturnType<typeof sha256.create>; handle: SyncHandle | null; file: FileSystemFileHandle | null; parts: Bytes[] }
+/** Received files have ids above 0. The rest, zips made here, need no hash: every file in them is checked already. */
+interface Entry { at: number; hash: ReturnType<typeof sha256.create> | null; handle: SyncHandle | null; file: FileSystemFileHandle | null; parts: Bytes[] }
 
 let folder: FileSystemDirectoryHandle | null = null;
 const entries = new Map<number, Entry>();
@@ -15,7 +16,7 @@ async function open(id: number): Promise<Entry> {
   if (entry) return entry;
   const file = (await folder?.getFileHandle(String(id), { create: true })) ?? null;
   const handle = file ? await (file as unknown as { createSyncAccessHandle(): Promise<SyncHandle> }).createSyncAccessHandle() : null;
-  entry = { at: 0, hash: sha256.create(), handle, file, parts: [] };
+  entry = { at: 0, hash: id > 0 ? sha256.create() : null, handle, file, parts: [] };
   entries.set(id, entry);
   return entry;
 }
@@ -44,7 +45,7 @@ const jobs = {
     if (entry.handle) {
       if (entry.handle.write(data, { at }) !== data.length) throw new DOMException('disk full', 'QuotaExceededError');
     } else entry.parts.push(data);
-    entry.hash.update(data);
+    entry.hash?.update(data);
     entry.at += data.length;
     reply({ t: 'written', id, at: entry.at });
   },
@@ -54,7 +55,7 @@ const jobs = {
     entry.handle?.flush();
     entry.handle?.close();
     const file = entry.file ? await entry.file.getFile() : new Blob(entry.parts);
-    reply({ t: 'finished', id, size: entry.at, sha256: bytesToHex(entry.hash.digest()), file });
+    reply({ t: 'finished', id, size: entry.at, sha256: entry.hash ? bytesToHex(entry.hash.digest()) : '', file });
   },
   async discard({ id }: Extract<StoreJob, { t: 'discard' }>) { await discard(id); },
 };

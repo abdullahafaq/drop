@@ -3,6 +3,7 @@ import { ROOM, TRANSFER } from '../shared/config.ts';
 import { randomLetters } from '../shared/signal.ts';
 import { token } from '../crypto/bytes.ts';
 import { codeFor, linkFor, readLink, readTyped } from '../crypto/invite.ts';
+import { Queue } from '../crypto/seal.ts';
 import type { Invite } from '../crypto/invite.ts';
 import { Link } from '../net/link.ts';
 import type { Ending, Phase, Seat } from '../net/link.ts';
@@ -137,10 +138,14 @@ export class App {
     if (picks.length) { this.#pond.splash(); void this.#open(); }
   }
   #say(text: string) {
+    if (this.#view === 'ended') return;
     if (text.length > TRANSFER.noteLength) this.#add([{ name: 'Text.txt', folder: false, files: [{ path: 'Text.txt', file: new File([text], 'Text.txt') }] }]);
     else { this.#outbox.say(text); void this.#open(); }
   }
-  async #download(bundle: InBundle) {
+  readonly #asking = new Queue();
+  /** One after another, so each sees the space the ones before it have claimed. */
+  #download(bundle: InBundle) { return this.#asking.run(() => this.#claim(bundle)); }
+  async #claim(bundle: InBundle) {
     const onDisk = await this.#store.ready;
     const { held, owed } = this.#inbox.space;
     // Everything already here or on its way counts too, not just this one.
