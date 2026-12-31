@@ -52,7 +52,9 @@ export const TRANSFER = {
   /** Longer text travels as a .txt file. */
   noteLength: 10_000,
   filesPerBundle: 5_000,
-  bundles: 500,
+  bundles: 1_000,
+  /** How many bundles, and how many texts, a group's host passes on for one guest. Eight guests leave room for the host's own. */
+  carried: 100,
   nameLength: 255,
   personLength: 40,
   pathLength: 1_024,

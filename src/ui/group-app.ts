@@ -103,10 +103,10 @@ export class GroupApp {
     });
     this.#received = new Rows(byId('received'), (item) => {
       const p = [...this.#people.values()].find((x) => [...x.inbox.bundles.values(), ...x.inbox.notes.values()].some((i) => i === item))!;
-      if (!('files' in item)) { const note = item as InNote; return noteRow(note, true, () => note.from ?? this.#label(p)); }
+      if (!('files' in item)) { const note = item as InNote; return noteRow(note, true, () => (this.#host && note.from) || this.#label(p)); }
       const b = item as InBundle;
       return receivedRow(b, {
-        from: () => (this.#host && b.info.from) || this.#label(p), connected: () => p.link?.phase === 'paired' || b.files.every((f) => f.state === 'verified'), held: () => this.#held(b),
+        from: () => (this.#host && b.info.from) || this.#label(p), connected: () => p.link?.phase === 'paired' || b.files.every((f) => f.state === 'verified'), held: () => this.#held(b), shared: () => this.#carried.has(b),
         download: () => { this.#keeper.tapped.add(b); this.#get(p, b); }, pause: () => p.inbox.pause(b.info.id), resume: () => p.inbox.resume(b.info.id), save: () => void this.#keeper.save(b), zip: () => void this.#keeper.zip(b),
         // The others may still want it, so the host's device goes on fetching it.
         cancel: () => { if (this.#carried.has(b)) this.#asked.delete(b); else p.inbox.cancel(b.info.id); this.#draw(); },
@@ -157,7 +157,7 @@ export class GroupApp {
       }, draw, this.#shelf),
       inbox: new Inbox({
         key: () => ++this.#keys, store: this.#store, send: (m) => link()?.send(encode(m)), changed: () => { draw(); this.#passOnSoon(); },
-        own: (uid) => [...this.#shelf.bundles.values()].some((b) => b.info.uid === uid) || [...this.#shelf.notes.values()].some((n) => n.uid === uid),
+        own: (uid) => this.#mine.some((b) => b.info.uid === uid) || this.#said.some((n) => n.uid === uid),
         complete: (b) => { if (this.#held(b)) return; this.#pond.splash(); this.#keeper.arrived(b, !person.inbox.busy); },
       }),
     };
@@ -171,7 +171,7 @@ export class GroupApp {
     return {
       phase: (phase) => {
         if (phase === 'paired') { this.#pond.splash(); this.#showNews(); } else if (!p.awaySince) { p.awaySince = Date.now(); setTimeout(() => this.#missing(p), GRACE + 100); }
-        if (phase === 'paired') p.awaySince = 0;
+        if (phase === 'paired') { p.awaySince = 0; this.#passOnSoon(); }
         this.#draw();
       },
       paired: () => { p.proven = true; p.outbox.forget(); p.inbox.forget(); },
@@ -188,7 +188,7 @@ export class GroupApp {
   }
   /** Gone for longer than their place is kept. If they do come back, they ask for the rest again. */
   #missing(p: Person) {
-    if (p !== this.#host && p.awaySince && Date.now() - p.awaySince >= GRACE) p.outbox.forget();
+    if (p !== this.#host && p.awaySince && Date.now() - p.awaySince >= GRACE) { p.outbox.forget(); this.#passOnSoon(); }
     this.#draw();
   }
   #introduce(p: Person) { void p.link?.send(encode({ t: 'name', name: this.#name })); }
@@ -201,6 +201,7 @@ export class GroupApp {
   #remove(p: Person) {
     const id = [...this.#people].find(([, x]) => x === p)?.[0];
     if (id === undefined || !confirm(`Remove ${this.#label(p)}? The group is locked as well, because they still have the link.`)) return;
+    for (const [bundle, b] of p.inbox.bundles) if (this.#carried.has(b)) this.#takeBack(p, bundle);
     this.#group?.remove(id);
   }
 
@@ -297,7 +298,9 @@ export class GroupApp {
     const here = new Set<InBundle>();
     for (const p of this.#people.values()) {
       if (!p.proven) continue;
-      for (const note of p.inbox.notes.values()) if (!this.#retold.has(note)) {
+      // Gone for good, as far as anybody can tell. What's only half here would keep the others waiting.
+      const lost = p.awaySince > 0 && Date.now() - p.awaySince >= GRACE;
+      for (const note of [...p.inbox.notes.values()].slice(0, TRANSFER.carried)) if (!this.#retold.has(note)) {
         this.#retold.add(note);
         const mine = this.#shelf.note(note.text, { uid: note.uid, from: this.#label(p) });
         for (const x of others(p)) x.outbox.tell(mine);
@@ -308,8 +311,9 @@ export class GroupApp {
         let mine = this.#carried.get(b);
         // Too big for this device, or it couldn't be read. "Try again" starts over.
         if (b.problem) { if (mine) this.#recall(b); continue; }
+        if (lost && !b.files.every((f) => f.state === 'verified')) { if (mine) this.#recall(b); continue; }
         if (!mine) {
-          if (b.files.length < b.info.count) continue;
+          if (b.files.length < b.info.count || [...p.inbox.bundles.values()].filter((x) => this.#carried.has(x)).length >= TRANSFER.carried) continue;
           this.#carried.set(b, mine = this.#shelf.carry(b, this.#label(p)));
           for (const x of others(p)) x.outbox.put(mine);
           void this.#download(p, b);
@@ -362,10 +366,13 @@ export class GroupApp {
   #download(p: Person, bundle: InBundle) { return this.#asking.run(() => this.#claim(p, bundle)); }
   async #claim(p: Person, bundle: InBundle) {
     const onDisk = await this.#store.ready;
+    // What's on its way already has its space.
+    const more = bundle.files.reduce((n, f) => n + (f.state === 'offered' || f.state === 'failed' ? f.info.size : 0), 0);
+    if (!bundle.files.some((f) => f.state === 'offered' || f.state === 'failed')) return;
     const spaces = [...this.#people.values()].map((x) => x.inbox.space);
     const sum = (of: 'held' | 'owed') => spaces.reduce((n, s) => n + s[of], 0);
     const room = onDisk ? (await DiskStore.room()) - sum('owed') : MEMORY_LIMIT - sum('held');
-    if (bundle.info.size > room) { bundle.problem = 'full'; this.#draw(); return; }
+    if (more > room) { bundle.problem = 'full'; this.#passOnSoon(); this.#draw(); return; }
     p.inbox.download(bundle.info.id);
   }
 

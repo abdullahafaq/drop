@@ -129,6 +129,35 @@ test('a guest who leaves halfway takes the unfinished file along', async ({ brow
   for (const page of [host, b]) await expect(page.locator('#received .item')).toHaveCount(0);
 });
 
+test('somebody whose phone dies halfway doesn\'t keep the others waiting', async ({ browser }) => {
+  const { host, link } = await open(browser, { relay: true });
+  await host.clock.install();
+  await host.reload();
+  const [a, b] = await Promise.all([join(browser, link, 'Sara', { relay: true }), join(browser, link, 'Omar', { relay: true })]);
+  await a.locator('#files').setInputFiles([1, 2, 3, 4].map((n) => file(`big${n}.bin`, randomBytes(12_000_000))));
+  await expect(b.locator('#received .item')).toHaveCount(4);
+  await b.getByRole('button', { name: 'Download all' }).click();
+  await a.context().close();
+  // Something else gets through meanwhile.
+  await host.locator('#files').setInputFiles(file('small.txt', Buffer.from('small')));
+  expect((await fetchFile(b, 'small.txt')).data.toString()).toBe('small');
+  await host.clock.fastForward(95_000);
+  await expect(b.locator('#received .item').filter({ hasNotText: /MB$|small/ })).toHaveCount(0);
+  for (const row of await b.locator('#received .item').all()) await expect(row).not.toHaveAttribute('data-state', 'moving');
+});
+
+test('pausing or cancelling on the host\'s phone stops nothing for the others', async ({ browser }) => {
+  const { host, link } = await open(browser, { relay: true });
+  const [a, b] = await Promise.all([join(browser, link, 'Sara', { relay: true }), join(browser, link, 'Omar', { relay: true })]);
+  const data = randomBytes(30_000_000);
+  await a.locator('#files').setInputFiles(file('big.bin', data));
+  await host.getByRole('button', { name: 'Download: big.bin' }).click();
+  await expect(host.getByRole('button', { name: 'Pause: big.bin' })).toBeHidden();
+  await host.getByRole('button', { name: 'Cancel: big.bin' }).click();
+  expect(sha((await fetchFile(b, 'big.bin')).data)).toBe(sha(data));
+  await expect(host.getByRole('button', { name: 'Download: big.bin' })).toBeVisible();
+});
+
 test('a locked group lets nobody new in, but members can come back', async ({ browser }) => {
   const { host, link } = await open(browser);
   const [a, b] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Omar')]);

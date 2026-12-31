@@ -165,7 +165,7 @@ const PROBLEMS: Record<Problem, string> = {
   full: 'There isn\'t enough free space on this device.',
 };
 
-export function receivedRow(bundle: InBundle, o: { download: () => void; pause: () => void; resume: () => void; cancel: () => void; save: () => void; zip: () => void; /** Fetched only to pass it on: nobody asked for it on this device yet. */ held?: () => boolean; connected: () => boolean; /** Whose it is, where that isn't obvious. */ from?: () => string }): Row {
+export function receivedRow(bundle: InBundle, o: { download: () => void; pause: () => void; resume: () => void; cancel: () => void; save: () => void; zip: () => void; /** Fetched only to pass it on: nobody asked for it on this device yet. */ held?: () => boolean; /** Others are waiting for it too, so it can't be paused. */ shared?: () => boolean; connected: () => boolean; /** Whose it is, where that isn't obvious. */ from?: () => string }): Row {
   const name = bundle.info.name;
   const { element, tile, note, actions, progress } = frame(name, iconFor(bundle));
   const way = () => wayOf(bundle);
@@ -200,7 +200,7 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; pause: 
       get.disabled = !o.connected() || bundle.files.length < bundle.info.count;
       const to = way();
       say(get, bundle.problem ? 'Try again' : to === 'gallery' || (to === 'photos' && states.size === 1 && states.has('verified')) ? 'Save to Photos' : 'Download');
-      pause.hidden = !moving;
+      pause.hidden = !moving || (o.shared?.() ?? false);
       resume.hidden = !paused;
       resume.disabled = !o.connected();
       stop.hidden = !moving && !paused;

@@ -38,12 +38,24 @@ export async function preparePreviews(bundle: ShelfBundle, ready: (id: number) =
 export async function paint(tile: HTMLElement, data: string): Promise<void> {
   try {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-    // Whatever somebody sent, it's opened as a JPEG or not at all.
-    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return;
-    tile.replaceChildren(await small(new Blob([bytes], { type: 'image/jpeg' })));
+    if (!isPreview(bytes)) return;
+    tile.replaceChildren(await line.run(() => small(new Blob([bytes], { type: 'image/jpeg' }))));
   } catch { /* not a picture after all, so the icon stays */ }
 }
 
+/** Whatever somebody sent, it's opened as a JPEG of a preview's size or not at all: a tiny file can claim to be
+ *  a picture that would fill a phone's memory. */
+export function isPreview(b: Uint8Array): boolean {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return false;
+  const word = (at: number) => ((b[at] ?? 0) << 8) | (b[at + 1] ?? 0);
+  for (let at = 2; at + 9 < b.length && b[at] === 0xff; at += 2 + word(at + 2)) {
+    const mark = b[at + 1] ?? 0;
+    // The frame header: every C0 to CF but three.
+    if (mark >= 0xc0 && mark <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(mark)) return word(at + 5) === SIZE && word(at + 7) === SIZE;
+    if (mark === 0xda || word(at + 2) < 2) return false;
+  }
+  return false;
+}
 async function small(file: Blob): Promise<HTMLCanvasElement> {
   let late = false;
   const opening = createImageBitmap(file);

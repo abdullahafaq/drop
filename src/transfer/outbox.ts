@@ -61,9 +61,14 @@ export class Outbox {
     void this.#wire.send(said(note));
     this.#changed();
   }
+  /** Said again after an interruption, or the other side would go on offering it. */
+  readonly #withdrawn = new Set<number>();
+  /** Asked for before they were here. */
+  readonly #awaited = new Set<number>();
   withdraw(id: number): void {
     for (const f of this.bundles.get(id)?.files ?? []) { this.#files.delete(f.info.id); this.#stop(f.info.id); }
     this.bundles.delete(id);
+    this.#withdrawn.add(id);
     void this.#wire.send({ t: 'withdraw', bundle: id });
     this.#changed();
   }
@@ -72,10 +77,13 @@ export class Outbox {
   forget(): void {
     for (const id of this.#streams.keys()) this.#stop(id);
     this.#version = -1;
+    this.#withdrawn.clear();
+    this.#awaited.clear();
     for (const f of this.#files.values()) { f.confirmed = 0; f.saved = false; }
   }
   /** Says everything again after messages may have been lost. Repeats do no harm. */
   async resync(): Promise<void> {
+    for (const bundle of this.#withdrawn) await this.#wire.send({ t: 'withdraw', bundle });
     for (const note of this.notes.values()) await this.#wire.send(said(note));
     for (const bundle of this.bundles.values()) await this.#offer(bundle);
   }
@@ -113,12 +121,20 @@ export class Outbox {
     this.#stop(want.id);
     const f = this.#files.get(want.id);
     if (!f) { void this.#wire.send({ t: 'gone', id: want.id }); return; }
+    const { file } = f.source;
+    if (!file) {
+      void this.#wire.send({ t: 'later', id: want.id, turn: want.turn });
+      if (this.#awaited.has(want.id)) return;
+      this.#awaited.add(want.id);
+      void f.source.later.then(() => { if (this.#awaited.delete(want.id) && this.#files.has(want.id)) void this.#wire.send({ t: 'here', id: want.id }); });
+      return;
+    }
     // Nobody can have more than was sent, and the hash has to see every byte in order.
     const from = Math.min(want.from, f.print.at);
     const stream: Stream = { ...want, at: from, confirmed: from, wake: null };
     this.#streams.set(want.id, stream);
     f.failed = false;
-    void this.#pump(f, stream).catch(() => {
+    void this.#pump(f, file, stream).catch(() => {
       if (this.#streams.get(want.id) !== stream) return;
       this.#stop(want.id);
       f.failed = true;
@@ -127,12 +143,9 @@ export class Outbox {
     });
   }
 
-  async #pump(f: OutFile, s: Stream) {
+  async #pump(f: OutFile, file: Blob, s: Stream) {
     const { id, size } = f.info;
     const live = () => this.#streams.get(id) === s;
-    // Something from another person may still be on its way here.
-    const file = f.source.file ?? await f.source.later;
-    if (!live()) return;
     if (file.size !== size) throw new Error('changed');
     while (s.at < size) {
       if (!(await this.#wire.clear()) || !live()) return;

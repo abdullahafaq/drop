@@ -22,6 +22,9 @@ export type Message =
   | { t: 'got'; id: number; turn: number; at: number }
   | { t: 'done'; id: number; turn: number; sha256: string }
   | { t: 'gone'; id: number }
+  /** It's still on its way to the sender itself, so ask for something else meanwhile. `here` says when it's there. */
+  | { t: 'later'; id: number; turn: number }
+  | { t: 'here'; id: number }
   | { t: 'have'; ids: number[] }
   /** What to call this device. Only in groups. */
   | { t: 'name'; name: string };
@@ -112,6 +115,8 @@ function check(value: unknown): Message {
       return { t: 'done', id: id(m['id']), turn: id(m['turn']), sha256 };
     }
     case 'gone': return { t: 'gone', id: id(m['id']) };
+    case 'later': return { t: 'later', id: id(m['id']), turn: id(m['turn']) };
+    case 'here': return { t: 'here', id: id(m['id']) };
     case 'have': return { t: 'have', ids: list(m['ids'], 2_000, id) };
     case 'name': return { t: 'name', name: person(m['name']) };
     default: throw new Error('unknown message');

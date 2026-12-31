@@ -6,7 +6,7 @@ import type { BundleInfo, Chunk, FileInfo, Message } from './protocol.ts';
 
 export type InState = 'offered' | 'queued' | 'receiving' | 'paused' | 'checking' | 'verified' | 'failed';
 export type Problem = 'mismatch' | 'gone' | 'full';
-export interface InFile { info: FileInfo; state: InState; at: number; written: number; sha256: string | null; blob: Blob | null; preview: string | null }
+export interface InFile { info: FileInfo; state: InState; at: number; written: number; sha256: string | null; blob: Blob | null; preview: string | null; /** Its name in the store, once it's there for good. */ key?: number }
 export interface InBundle { info: BundleInfo; files: InFile[]; at: number; problem: Problem | null; unsaved?: boolean }
 export interface InNote { id: number; text: string; at: number; uid: string; from?: string }
 
@@ -24,6 +24,12 @@ export class Inbox {
   #lastKey = 0;
   readonly #freshKey: () => number;
   #queue: InFile[] = [];
+  /** Wanted, but the sender doesn't have them itself yet. They don't keep others waiting. */
+  readonly #later = new Set<InFile>();
+  #unqueue(bundle: number) {
+    this.#queue = this.#queue.filter((f) => f.info.bundle !== bundle);
+    for (const f of this.#later) if (f.info.bundle === bundle) this.#later.delete(f);
+  }
   #version = 0;
   #turns = 0;
   readonly #store: Storage;
@@ -41,7 +47,7 @@ export class Inbox {
     this.#freshKey = o.key ?? (() => ++this.#lastKey);
   }
 
-  get busy(): boolean { return this.#active.size > 0 || this.#queue.length > 0; }
+  get busy(): boolean { return this.#active.size > 0 || this.#queue.length > 0 || this.#later.size > 0; }
   /** Includes files that were still queued, which hold nothing yet. */
   get paused(): boolean { return [...this.#files.values()].some((f) => f.state === 'paused'); }
 
@@ -70,7 +76,7 @@ export class Inbox {
   pause(id: number): void {
     const bundle = this.bundles.get(id);
     if (!bundle) return;
-    this.#queue = this.#queue.filter((f) => f.info.bundle !== id);
+    this.#unqueue(id);
     for (const file of bundle.files) {
       if (file.state !== 'queued' && file.state !== 'receiving') continue;
       file.state = 'paused';
@@ -86,7 +92,7 @@ export class Inbox {
   cancel(id: number): void {
     const bundle = this.bundles.get(id);
     if (!bundle) return;
-    this.#queue = this.#queue.filter((f) => f.info.bundle !== id);
+    this.#unqueue(id);
     for (const file of bundle.files) if (file.state !== 'verified' && file.state !== 'failed') this.#reset(file, 'offered');
     this.#next(true);
   }
@@ -94,6 +100,7 @@ export class Inbox {
   /** The other device is a freshly opened page. What was received stays; the rest can't be finished. */
   forget(): void {
     this.#queue = [];
+    this.#later.clear();
     for (const [id, bundle] of this.bundles) {
       if (bundle.files.length === bundle.info.count && bundle.files.every((f) => f.state === 'verified')) continue;
       for (const file of bundle.files) { this.#reset(file, 'failed'); this.#files.delete(file.info.id); }
@@ -121,7 +128,10 @@ export class Inbox {
     const have = [...this.#files.values()].filter((f) => f.state === 'verified').map((f) => f.info.id);
     for (let i = 0; i < have.length; i += 2_000) this.#send({ t: 'have', ids: have.slice(i, i + 2_000) });
     for (const a of this.#active.values()) if (a.expected === null) a.turn = ++this.#turns;
-    this.#want();
+    // "It's here" may have been lost, so ask for these again too.
+    this.#queue.unshift(...this.#later);
+    this.#later.clear();
+    this.#next(true);
   }
 
   hear(m: Message | (Chunk & { t: 'chunk' })): void {
@@ -130,7 +140,22 @@ export class Inbox {
       case 'offer': this.#offer(m.bundle, m.files); break;
       case 'withdraw': this.#withdraw(m.bundle); break;
       case 'note': this.#note(m); break;
-      case 'preview': { const f = this.#files.get(m.id); if (f) f.preview ??= m.data; break; }
+      case 'preview': {
+        const f = this.#files.get(m.id);
+        if (f && (this.bundles.get(f.info.bundle)?.files.indexOf(f) ?? Infinity) < TRANSFER.previews) f.preview ??= m.data;
+        break;
+      }
+      case 'later': {
+        const a = this.#active.get(m.id);
+        if (!a || a.turn !== m.turn || a.expected !== null) return;
+        this.#active.delete(m.id);
+        this.#keys.delete(a.key);
+        Object.assign(a.file, { state: 'queued', at: 0, written: 0 });
+        this.#later.add(a.file);
+        this.#next(true);
+        break;
+      }
+      case 'here': { const f = this.#files.get(m.id); if (f && this.#later.delete(f)) { this.#queue.unshift(f); this.#next(); } break; }
       case 'gone': { const a = this.#active.get(m.id); if (a) this.#fail(a.file, 'gone'); break; }
       case 'done': {
         const a = this.#active.get(m.id);
@@ -164,7 +189,7 @@ export class Inbox {
     else {
       this.#active.delete(id);
       this.#keys.delete(a.key);
-      Object.assign(file, { state: 'verified', sha256: m.sha256, blob: m.file });
+      Object.assign(file, { state: 'verified', sha256: m.sha256, blob: m.file, key: a.key });
       this.#send({ t: 'have', ids: [id] });
       const bundle = this.bundles.get(file.info.bundle);
       this.#next(true);
@@ -180,13 +205,14 @@ export class Inbox {
     if (this.notes.size < TRANSFER.bundles) this.notes.set(id, { id, text, at: Date.now(), uid, ...(from !== undefined && { from }) });
   }
   /** Something received before that is offered again, because whoever passes it on had to start over. */
-  #known({ uid, count, size }: BundleInfo): InBundle | undefined {
-    return uid ? [...this.bundles.values()].find(({ info }) => info.id < 0 && info.uid === uid && info.count === count && info.size === size) : undefined;
+  #known({ uid, count, size }: BundleInfo, files: FileInfo[]): InBundle | undefined {
+    return uid ? [...this.bundles.values()].find((b) => b.info.id < 0 && b.info.uid === uid && b.info.count === count && b.info.size === size
+      && files.every((f) => b.files.some((x) => x.info.path === f.path && x.info.size === f.size))) : undefined;
   }
   #offer(info: BundleInfo, files: FileInfo[]) {
     if (info.uid && this.#own(info.uid)) return;
     let bundle = this.bundles.get(info.id);
-    if (bundle) { if (bundle.info.from !== info.from) bundle.info = info; } else if ((bundle = this.#known(info))) {
+    if (bundle) { if (bundle.info.from !== info.from) bundle.info = info; } else if ((bundle = this.#known(info, files))) {
       this.bundles.delete(bundle.info.id);
       bundle.info = info;
       this.bundles.set(info.id, bundle);
@@ -206,13 +232,16 @@ export class Inbox {
       bundle.files.push(file);
     }
     if (have.length) this.#send({ t: 'have', ids: have });
+    // The space check goes by this, so it has to be true.
+    const size = bundle.files.reduce((n, f) => n + f.info.size, 0);
+    if (bundle.files.length === bundle.info.count && size !== bundle.info.size) bundle.info = { ...bundle.info, size };
   }
   /** Takes something off the list, whether it has arrived or not. */
   drop(id: number): void { this.#withdraw(id, true); this.#changed(); }
   #withdraw(id: number, always = false) {
     const bundle = this.bundles.get(id);
     if (!bundle || (!always && bundle.files.every((f) => f.state === 'verified'))) return;
-    this.#queue = this.#queue.filter((f) => f.info.bundle !== id);
+    this.#unqueue(id);
     for (const file of bundle.files) { this.#reset(file, 'failed'); this.#files.delete(file.info.id); }
     this.bundles.delete(id);
     this.#next(true);
@@ -233,6 +262,7 @@ export class Inbox {
   #reset(file: InFile, state: InState) {
     const a = this.#active.get(file.info.id) ?? this.#held.get(file.info.id);
     if (a?.file === file) { this.#active.delete(file.info.id); this.#held.delete(file.info.id); this.#keys.delete(a.key); this.#store.discard(a.key); }
+    if (file.key !== undefined) { this.#store.discard(file.key); delete file.key; }
     Object.assign(file, { state, at: 0, written: 0, blob: null, sha256: null });
   }
   /** One file failing stops its whole bundle, so nobody ends up with half a folder. */
@@ -240,7 +270,7 @@ export class Inbox {
     const bundle = this.bundles.get(file.info.bundle);
     if (!bundle) return;
     bundle.problem = problem;
-    this.#queue = this.#queue.filter((f) => f.info.bundle !== bundle.info.id);
+    this.#unqueue(bundle.info.id);
     for (const f of bundle.files) if (f.state !== 'verified') this.#reset(f, 'failed');
     this.#next(true);
   }

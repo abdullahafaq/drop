@@ -11,6 +11,7 @@ import { batches, decode, encode } from '../src/transfer/protocol.ts';
 import { Shelf } from '../src/transfer/shelf.ts';
 import { SharedGuesses } from '../src/net/group.ts';
 import type { StoreReply } from '../src/transfer/store.ts';
+import { isPreview } from '../src/ui/picture.ts';
 
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 const noise = (length: number, seed = 1): Bytes => {
@@ -50,7 +51,7 @@ function devices(o: { lose?: () => boolean; full?: boolean; slow?: boolean; bend
   const deliver = async (b: Bytes) => { await Promise.resolve(); if (!lose()) inbox.hear(decode(o.bend ? o.bend(b) : b)); return true; };
   const wire: Wire = { send: (m) => deliver(encode(m)), sendChunk: deliver, clear: async () => { if (o.slow) await settle(); return true; }, window: TRANSFER.windowRelay };
   const outbox: Outbox = new Outbox(wire, () => {}, o.shelf);
-  return { inbox, outbox, done };
+  return { inbox, outbox, done, parts };
 }
 async function until(check: () => boolean, nudge = () => {}) {
   for (let i = 0; i < 3_000; i++) { if (check()) return; if (i % 20 === 19) nudge(); await settle(); }
@@ -225,13 +226,53 @@ describe('files', () => {
     const got = [...b.inbox.bundles.values()][0]!;
     expect(got.info).toMatchObject({ from: 'Sara', uid: theirs.info.uid });
     b.inbox.download(got.info.id);
-    await settle();
-    expect(got.files[0]!.state).toBe('receiving');
+    await until(() => got.files[0]!.state === 'queued');
+    // Meanwhile it keeps nothing else waiting, not even when there are more of them than files at once.
+    for (let i = 0; i < TRANSFER.filesAtOnce; i++) b.outbox.put(shelf.carry(theirs, 'Sara'));
+    b.outbox.add('own', false, [pick('own', noise(50_000))]);
+    await until(() => b.inbox.bundles.size === TRANSFER.filesAtOnce + 2);
+    for (const id of b.inbox.bundles.keys()) b.inbox.download(id);
+    await until(() => b.done.length === 1);
+    expect(b.done[0]!.info.name).toBe('own');
+    // "It's here" got lost: asking again helps.
+    b.inbox.resync();
+    await until(() => got.files[0]!.state === 'queued');
     a.inbox.download(theirs.info.id);
     await until(() => a.done.length === 1);
     shelf.arrived(mine.files[0]!, theirs.files[0]!.blob!, theirs.files[0]!.sha256!);
-    await until(() => b.done.length === 1);
+    await until(() => b.done.length === 2);
     expect(got.files[0]!.sha256).toBe(sha(data));
+  });
+
+  test('taken back while the connection was down are taken back afterwards', async () => {
+    let down = false;
+    const { inbox, outbox } = devices({ lose: () => down });
+    outbox.add('a', false, [pick('a', noise(10))]);
+    await until(() => inbox.bundles.size === 1);
+    down = true;
+    outbox.withdraw([...outbox.bundles.keys()][0]!);
+    for (let i = 0; i < 5; i++) await settle();
+    expect(inbox.bundles.size).toBe(1);
+    down = false;
+    await outbox.resync();
+    await until(() => inbox.bundles.size === 0);
+  });
+
+  test('can\'t lie about their size, send endless previews, or leave files behind', async () => {
+    const { inbox, outbox, parts } = devices();
+    const files = Array.from({ length: TRANSFER.previews + 5 }, (_, i) => pick(`${i}.jpg`, noise(100)));
+    const bundle = outbox.add('many', false, files);
+    bundle.info.size = 0;
+    await until(() => [...inbox.bundles.values()][0]?.files.length === files.length);
+    const got = [...inbox.bundles.values()][0]!;
+    expect(got.info.size).toBe(files.length * 100);
+    for (const f of got.files) inbox.hear({ t: 'preview', id: f.info.id, data: 'AAAA' });
+    expect(got.files.filter((f) => f.preview).length).toBe(TRANSFER.previews);
+    inbox.download(got.info.id);
+    await until(() => got.files.every((f) => f.state === 'verified'));
+    expect(parts.size).toBe(files.length);
+    inbox.drop(got.info.id);
+    expect(parts.size).toBe(0);
   });
 
   test('that this device sent itself aren\'t taken back', async () => {
@@ -330,4 +371,13 @@ describe('groups', () => {
     const said = decode(encode({ t: 'name', name: `\u202e${'x'.repeat(100)}` }));
     expect(said).toEqual({ t: 'name', name: 'x'.repeat(TRANSFER.personLength) });
   });
+});
+
+test('a preview that claims to be huge isn\'t opened', () => {
+  const jpeg = (width: number, height: number) => Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0, 0);
+  expect(isPreview(jpeg(192, 192))).toBe(true);
+  expect(isPreview(jpeg(65_535, 65_535))).toBe(false);
+  expect(isPreview(jpeg(192, 65_535))).toBe(false);
+  expect(isPreview(Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 0))).toBe(false);
+  expect(isPreview(new Uint8Array(40))).toBe(false);
 });
