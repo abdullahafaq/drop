@@ -138,9 +138,11 @@ h1 { font-size: clamp(2.6rem, 6.4vw, 4.75rem); font-weight: 680; line-height: 1;
 [data-over] .give__art { transform: translateY(-0.35rem) scale(1.08); }
 .give__title { font-size: 1.375rem; font-weight: 620; line-height: 1.25; letter-spacing: -0.025em; }
 .give__hint { color: var(--soft); }
+.give__wait { display: flex; align-items: center; gap: 0.6rem; max-width: 24rem; margin-top: 0.9rem; color: var(--soft); text-align: left; text-wrap: pretty; }
+.give__wait.is-busy::before { content: ''; flex: none; width: 1.25rem; height: 1.25rem; border-radius: 50%; background: conic-gradient(from var(--turn), transparent, var(--water)); animation: turn 1.8s linear infinite; }
 .give__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 1.25rem; }
 :root:not([data-phase='idle']) .give { padding: 0; border: 0; background: none; }
-:root:not([data-phase='idle']) .give > :not(.give__actions) { display: none; }
+:root:not([data-phase='idle']) .give > :not(.give__actions, .give__wait) { display: none; }
 :root:not([data-phase='idle']) .give__actions { margin: 0; }
 :is([data-phase='waiting'], [data-phase='away']) .give .button--main { border-color: var(--line); background: var(--raised); color: inherit; }
 [data-phase='ended'] :is(.give, .write) { display: none; }
@@ -171,6 +173,8 @@ textarea::placeholder { color: var(--soft); }
 .cells__input { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 1rem; cursor: text; }
 .cells--in { margin: 0.5rem 0 0.25rem; }
 .cells--in:focus-within .is-next { border-color: var(--water); box-shadow: 0 0 0 4px color-mix(in srgb, var(--water) 22%, transparent); }
+.ready { grid-column: 1 / -1; justify-self: center; display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.9rem; border-radius: 99rem; background: color-mix(in srgb, var(--good) 13%, transparent); color: var(--good); font-weight: 550; text-align: left; }
+.ready .icon { width: 1.05rem; height: 1.05rem; stroke-width: 2.6; }
 .code { user-select: all; }
 .code .cell { width: clamp(1.6rem, 3.6vw, 1.95rem); border-radius: 0.55rem; font-size: 1.0625rem; }
 .code .cells__gap { width: 0.6rem; }
@@ -210,6 +214,10 @@ textarea::placeholder { color: var(--soft); }
 .tile { align-self: start; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 1px solid var(--line); border-radius: 0.8rem; background: var(--well); }
 .tile:has(canvas) { overflow: hidden; border-color: transparent; }
 .tile canvas { display: block; width: 100%; height: 100%; }
+.strip { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr)); gap: 0.4rem; }
+.strip span { display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border-radius: 0.7rem; overflow: hidden; background: var(--well); }
+.strip canvas { display: block; width: 100%; height: 100%; }
+.strip__more { color: var(--soft); font-size: 0.9375rem; font-weight: 550; }
 .seal { display: grid; place-items: center; width: 1.85rem; height: 1.85rem; margin: 0 0.45rem; border-radius: 50%; background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
 .seal .icon { width: 1.05rem; height: 1.05rem; stroke-width: 2.6; }
 .item__progress { grid-column: 1 / -1; width: 100%; height: 0.375rem; border: 0; border-radius: 1rem; overflow: hidden; appearance: none; background: var(--well); }
@@ -314,7 +322,11 @@ details[name] p { max-width: 44rem; padding-bottom: 1.25rem; color: var(--soft);
   .bento { grid-template-columns: 1fr; }
   .item:has(.button:not([hidden])) { grid-template-columns: auto 1fr; }
   .item:has(.button:not([hidden])) .item__actions { grid-column: 2; }
-  .item__actions { gap: 0.25rem; }
+  .item__actions { flex-wrap: wrap; gap: 0.4rem; }
+  /* The tip keeps to its row, however narrow the screen is. */
+  .item { position: relative; }
+  .check { position: static; }
+  .item [data-tip]::after { right: 0.85rem; bottom: 2.6rem; left: 0.85rem; width: auto; max-width: none; }
   .item__actions .icon-button { width: 2.5rem; margin-right: -0.25rem; }
   .foot__bricks { gap: 1.6cqi; }
   .fb { width: 9.5cqi; }
@@ -322,6 +334,13 @@ details[name] p { max-width: 44rem; padding-bottom: 1.25rem; color: var(--soft);
 /* Not enough room for everything in the top bar. The footer has the source as well. */
 @media (max-width: 420px) { .top__switch ~ a { display: none !important; } }
 @media (max-width: 370px) {
+  .item [data-tip]::after { bottom: 4.1rem; }
+  .link { gap: 0.6rem; }
+  .link .wire__line { width: 0.75rem; }
+  .link .node { width: 2.2rem; height: 2.2rem; }
+  .link .button { padding: 0 0.8rem; }
+  .code .cell { width: 1.35rem; }
+  .code .cells__gap { width: 0.4rem; }
   .top__switch .icon { display: block; }
   .top__switch span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }

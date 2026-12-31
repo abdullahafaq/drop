@@ -5,11 +5,14 @@ import type { ShelfBundle } from '../transfer/shelf.ts';
 import { button, copyButton, h, setText } from './dom.ts';
 import { icon, kindOf } from './icons.ts';
 import type { IconName } from './icons.ts';
-import { bytes, count, Speed, timeLeft } from './format.ts';
-import { picture } from './picture.ts';
+import { bytes, count, many, Speed, timeLeft } from './format.ts';
+import { makePreview, paint } from './picture.ts';
+import { unshared, wayOf, zippable } from './save.ts';
 
 /** Longer lists than this are cut short on the page. */
 const LISTED = 500;
+/** Previews shown in the row of several photos. */
+const STRIP = 10;
 
 export interface Row { element: HTMLLIElement; update(): void }
 
@@ -58,8 +61,29 @@ export function frame(name: string, kind: IconName) {
   const element = h('li', { class: 'item' }, tile, h('div', { class: 'item__text' }, title, note), actions, progress);
   return { element, tile, note, actions, progress };
 }
-export const iconFor = (b: ShelfBundle | OutBundle | InBundle): IconName => (b.info.folder ? 'folder' : kindOf(b.info.name));
-export const contents = (b: ShelfBundle | OutBundle | InBundle) => (b.info.folder ? `${count(b.info.count, 'file')}, ` : '') + bytes(b.info.size);
+export const iconFor = (b: ShelfBundle | OutBundle | InBundle): IconName => (b.info.folder ? 'folder' : b.info.count === 1 ? kindOf(b.info.name) : /photo/.test(b.info.name) ? 'image' : /video/.test(b.info.name) ? 'film' : 'files');
+/** Fills in previews as they come: one file's in its tile, several in a strip underneath. */
+export function thumbs(bundle: ShelfBundle | OutBundle | InBundle, tile: HTMLElement) {
+  const strip = many(bundle) ? h('div', { class: 'strip', hidden: true, aria: { hidden: 'true' } }) : null;
+  const drawn = new Set<number>();
+  const more = h('span', { class: 'strip__more' });
+  return {
+    strip,
+    update() {
+      for (const [i, f] of bundle.files.slice(0, strip ? STRIP : 1).entries()) {
+        if (!f.preview || drawn.has(i)) continue;
+        drawn.add(i);
+        if (!strip) { void paint(tile, f.preview); continue; }
+        const place = h('span');
+        strip.hidden = false;
+        strip.insertBefore(place, more.parentNode === strip ? more : null);
+        void paint(place, f.preview);
+      }
+      if (strip && drawn.size && !more.parentNode && bundle.info.count > STRIP) { more.textContent = `+${bundle.info.count - STRIP}`; strip.append(more); }
+    },
+  };
+}
+export const contents = (b: ShelfBundle | OutBundle | InBundle) => (b.info.folder || (many(b) && !b.info.name.startsWith(String(b.info.count))) ? `${count(b.info.count, 'file')}, ` : '') + bytes(b.info.size);
 /** What's in a folder, to look through before downloading it. */
 export function inside(bundle: ShelfBundle | OutBundle | InBundle) {
   const list = h('ul');
@@ -91,15 +115,16 @@ export function noteRow(note: OutNote | InNote, received = false, from?: () => s
   return { element: h('li', { class: 'item item--note' }, h('span', { class: 'tile' }, icon('text')), who ? h('div', { class: 'item__text' }, text, who) : text, h('div', { class: 'item__actions' }, open, copyButton('Copy', () => note.text, 'button button--small'))), update() { if (who) setText(who, `From ${from()}`); } };
 }
 
-export function sentRow(bundle: OutBundle, o: { state: () => 'connected' | 'waiting' | 'ended'; wanted: () => boolean; withdraw: () => void }): Row {
+export function sentRow(bundle: OutBundle, o: { /** In a group, everybody gets it by way of the host. */ passedOn?: boolean; state: () => 'connected' | 'waiting' | 'ended'; wanted: () => boolean; withdraw: () => void }): Row {
   const { element, tile, note, actions, progress } = frame(bundle.info.name, iconFor(bundle));
   const remove = button('Remove', 'close', o.withdraw, { look: 'icon', about: bundle.info.name });
   const arrived = h('span', { class: 'seal', title: 'Arrived and verified' }, icon('check'));
   actions.append(remove, arrived);
-  const check = fingerprint(bundle.info.folder, () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
-  const contained = bundle.info.folder ? inside(bundle) : null;
-  element.append(...contained ? [contained.element] : [], ...check.parts);
-  if (!bundle.info.folder) void picture(tile, bundle.info.name, bundle.files[0]?.file);
+  const check = fingerprint(many(bundle), () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
+  const contained = many(bundle) ? inside(bundle) : null;
+  const small = thumbs(bundle, tile);
+  element.append(...[small.strip, contained?.element ?? null, ...check.parts].filter((e) => e !== null));
+  if (o.passedOn) remove.title = 'Stop offering this';
   const speed = new Speed();
   return {
     element,
@@ -109,19 +134,27 @@ export function sentRow(bundle: OutBundle, o: { state: () => 'connected' | 'wait
       const begun = !saved && at > 0;
       const moving = begun && o.wanted();
       const rate = moving ? speed.add(at) : 0;
+      small.update();
       element.dataset['state'] = saved ? 'verified' : moving ? 'moving' : 'still';
       progress.hidden = !begun;
       progress.value = bundle.info.size ? at / bundle.info.size : 0;
-      remove.hidden = saved;
+      remove.hidden = saved && !o.passedOn;
       arrived.hidden = !saved;
       check.show(saved);
       setText(note, bundle.files.some((f) => f.failed) ? 'Couldn\'t be read. Was it moved or changed?'
-        : saved ? `${contents(bundle)}, arrived`
+        : saved ? `${contents(bundle)}, ${o.passedOn ? 'everyone can get it' : 'arrived'}`
         : moving || (begun && at === bundle.info.size) ? moved(at, bundle.info.size, rate)
         : begun ? `${moved(at, bundle.info.size, 0)}, on hold`
-        : `${contents(bundle)}, ${{ connected: 'waiting for them to download it', waiting: 'ready to send', ended: 'not sent' }[o.state()]}`);
+        : `${contents(bundle)}, ${{ connected: o.passedOn ? 'on its way to everyone' : 'waiting for them to download it', waiting: 'ready to send', ended: 'not sent' }[o.state()]}`);
     },
   };
+}
+/** A button's words, also for screen readers. */
+function say(b: HTMLButtonElement, label: string) {
+  const words = b.querySelector('span')!;
+  if (words.textContent === label) return;
+  words.textContent = label;
+  b.setAttribute('aria-label', (b.getAttribute('aria-label') ?? '').replace(/^[^:]*/, label));
 }
 const moved = (at: number, size: number, rate: number) =>
   [`${bytes(at)} of ${bytes(size)}`, rate > 0 ? `${bytes(rate)}/s` : '', rate > 0 ? timeLeft((size - at) / rate) : ''].filter(Boolean).join(', ');
@@ -132,19 +165,23 @@ const PROBLEMS: Record<Problem, string> = {
   full: 'There isn\'t enough free space on this device.',
 };
 
-export function receivedRow(bundle: InBundle, o: { download: () => void; pause: () => void; resume: () => void; cancel: () => void; save: () => void; share: (() => void) | null; connected: () => boolean; /** Whose it is, where that isn't obvious. */ from?: () => string }): Row {
+export function receivedRow(bundle: InBundle, o: { download: () => void; pause: () => void; resume: () => void; cancel: () => void; save: () => void; zip: () => void; /** Fetched only to pass it on: nobody asked for it on this device yet. */ held?: () => boolean; connected: () => boolean; /** Whose it is, where that isn't obvious. */ from?: () => string }): Row {
   const name = bundle.info.name;
   const { element, tile, note, actions, progress } = frame(name, iconFor(bundle));
+  const way = () => wayOf(bundle);
   const get = button('Download', 'download', o.download, { look: 'main', about: name });
   const pause = button('Pause', 'pause', o.pause, { look: 'icon', about: name });
   const resume = button('Resume', 'resume', o.resume, { look: 'main', about: name });
   const stop = button('Cancel', 'close', o.cancel, { look: 'icon', about: name });
   const save = button('Save again', 'download', o.save, { about: name });
-  const share = o.share && button('Save to phone', 'share', o.share, { look: 'main', about: name });
-  actions.append(...[get, resume, pause, stop, share, save].filter((b) => b !== null));
-  const check = fingerprint(bundle.info.folder, () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
-  const contained = bundle.info.folder ? inside(bundle) : null;
-  element.append(...contained ? [contained.element] : [], ...check.parts);
+  const keep = button('Save to Photos', 'image', o.save, { look: 'main', about: name });
+  const zip = button('Zip', 'archive', o.zip, { about: name });
+  zip.title = 'Save all of them as one zip';
+  actions.append(get, resume, pause, stop, keep, save, zip);
+  const check = fingerprint(many(bundle), () => bundle.files.map((f) => ({ path: f.info.path, sha256: f.sha256 })));
+  const contained = many(bundle) ? inside(bundle) : null;
+  const small = thumbs(bundle, tile);
+  element.append(...[small.strip, contained?.element ?? null, ...check.parts].filter((e) => e !== null));
   let drawn = false;
   const speed = new Speed();
   return {
@@ -152,22 +189,31 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; pause: 
     update() {
       contained?.fill();
       const states = new Set(bundle.files.map((f) => f.state));
-      const verified = bundle.files.length === bundle.info.count && states.size === 1 && states.has('verified');
+      const held = o.held?.() ?? false;
+      const verified = !held && bundle.files.length === bundle.info.count && states.size === 1 && states.has('verified');
       const paused = states.has('paused');
-      const moving = !paused && (states.has('receiving') || states.has('checking') || states.has('queued'));
+      const moving = !held && !paused && (states.has('receiving') || states.has('checking') || states.has('queued'));
       const at = bundle.files.reduce((n, f) => n + (f.state === 'verified' ? f.info.size : f.written), 0);
       const rate = moving ? speed.add(at) : 0;
       element.dataset['state'] = verified ? 'verified' : bundle.problem ? 'failed' : moving ? 'moving' : 'still';
       get.hidden = verified || moving || paused;
       get.disabled = !o.connected() || bundle.files.length < bundle.info.count;
-      setText(get.querySelector('span')!, bundle.problem ? 'Try again' : 'Download');
+      const to = way();
+      say(get, bundle.problem ? 'Try again' : to === 'gallery' || (to === 'photos' && states.size === 1 && states.has('verified')) ? 'Save to Photos' : 'Download');
       pause.hidden = !moving;
       resume.hidden = !paused;
       resume.disabled = !o.connected();
       stop.hidden = !moving && !paused;
-      save.hidden = !verified;
-      if (share) share.hidden = !verified;
-      if (verified && !drawn && !bundle.info.folder) { drawn = true; void picture(tile, name, bundle.files[0]?.blob); }
+      // Straight from the share menu nothing is saved until somebody taps, so that's the strong button until then.
+      const left = unshared([bundle]);
+      const tap = verified && (to === 'photos' || to === 'share');
+      keep.hidden = !tap || !left;
+      say(keep, left < bundle.info.count ? `Save the other ${left}` : to === 'photos' ? 'Save to Photos' : 'Save to phone');
+      save.hidden = !verified || !keep.hidden;
+      zip.hidden = !verified || !zippable(bundle);
+      small.update();
+      // A sender whose browser couldn't open it sent no preview, but this one may be able to.
+      if (verified && !drawn) { drawn = true; for (const f of bundle.files.slice(0, STRIP)) if (!f.preview) void makePreview(f.info.path, f.blob).then((p) => { f.preview = p; small.update(); }); }
       progress.hidden = !moving && !paused;
       progress.value = bundle.info.size ? at / bundle.info.size : 0;
       const from = o.from ? `From ${o.from()}, ` : '';

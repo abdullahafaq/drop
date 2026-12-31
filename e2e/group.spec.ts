@@ -69,24 +69,64 @@ test('a guest can leave without disturbing anyone, and only the host closes the 
   await expect((await device(browser, { path: link })).getByText('That link has expired')).toBeVisible();
 });
 
-test('what guests send reaches only the host, even with the same names and numbers', async ({ browser }) => {
+test('what guests send reaches everyone, even with the same names and numbers', async ({ browser }) => {
   const { host, link } = await open(browser);
-  const [a, b] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Sara')]);
+  const [a, b, c] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Sara'), join(browser, link, 'Omar')]);
   const [one, two] = [randomBytes(3_000_000), randomBytes(3_000_000)];
   await a.locator('#files').setInputFiles(file('one.bin', one));
   await b.locator('#files').setInputFiles(file('two.bin', two));
-  // Both at once, into the same store.
+  await c.getByRole('button', { name: 'Text', exact: true }).click();
+  await c.getByLabel('Text to send').fill('hello all');
+  await c.getByRole('button', { name: 'Send text' }).click();
+  // Both at once, into the same store. Nothing is saved on the host's device before it asks.
   const saved = new Map<string, string>();
   host.on('download', (d) => { void d.path().then(async (path) => saved.set(d.suggestedFilename(), sha(await readFile(path)))); });
+  await expect(a.getByText('everyone can get it')).toBeVisible();
+  await expect(host.locator('#received .item')).toHaveCount(3);
+  expect(saved.size).toBe(0);
   await host.getByRole('button', { name: 'Download all' }).click();
   await expect.poll(() => Object.fromEntries(saved), { timeout: 20_000 }).toEqual({ 'one.bin': sha(one), 'two.bin': sha(two) });
-  await expect(host.getByText(/^From Sara, /)).toHaveCount(1);
-  await expect(host.getByText(/^From Sara 2, /)).toHaveCount(1);
-  for (const guest of [a, b]) await expect(guest.locator('#received .item')).toHaveCount(0);
-  // What arrived stays when its sender goes.
+  for (const page of [host, c]) {
+    await expect(page.getByText(/^From Sara, /)).toHaveCount(1);
+    await expect(page.getByText(/^From Sara 2, /)).toHaveCount(1);
+  }
+  // Everybody has the others' things, and not their own.
+  expect(sha((await fetchFile(b, 'one.bin')).data)).toBe(sha(one));
+  expect(sha((await fetchFile(c, 'two.bin')).data)).toBe(sha(two));
+  await expect(a.locator('#received .item')).toHaveCount(2);
+  await expect(a.locator('#received').getByText('hello all')).toBeVisible();
+  // What arrived stays when its sender goes, also for whoever comes later.
   await a.getByRole('button', { name: 'Leave' }).click();
-  await expect(host.locator('#people .item')).toHaveCount(1);
+  await expect(host.locator('#people .item')).toHaveCount(2);
+  await expect(host.locator('#received .item')).toHaveCount(3);
+  const late = await join(browser, link, 'Late');
+  expect(sha((await fetchFile(late, 'one.bin')).data)).toBe(sha(one));
+});
+
+test('nothing is listed twice after the host reloads, and a guest can take things back', async ({ browser }) => {
+  const { host, link } = await open(browser);
+  const [a, b] = await Promise.all([join(browser, link, 'Sara'), join(browser, link, 'Omar')]);
+  await a.locator('#files').setInputFiles([file('keep.txt', Buffer.from('keep')), file('back.txt', Buffer.from('back'))]);
+  expect((await fetchFile(b, 'keep.txt')).data.toString()).toBe('keep');
+  await host.reload();
+  await expect(host.getByRole('status')).toHaveText('2 people connected', { timeout: 20_000 });
   await expect(host.locator('#received .item')).toHaveCount(2);
+  await expect(b.getByRole('button', { name: 'Download: back.txt' })).toBeVisible();
+  await expect(b.locator('#received .item')).toHaveCount(2);
+  await expect(b.getByRole('button', { name: 'Save again: keep.txt' })).toBeVisible();
+  await expect(a.locator('#received .item')).toHaveCount(0);
+  await a.getByRole('button', { name: 'Remove: back.txt' }).click();
+  for (const page of [host, b]) await expect(page.locator('#received .item')).toHaveCount(1);
+});
+
+test('a guest who leaves halfway takes the unfinished file along', async ({ browser }) => {
+  const { host, link } = await open(browser, { relay: true });
+  const [a, b] = await Promise.all([join(browser, link, 'Sara', { relay: true }), join(browser, link, 'Omar', { relay: true })]);
+  await a.locator('#files').setInputFiles(file('big.bin', randomBytes(45_000_000)));
+  await b.getByRole('button', { name: 'Download: big.bin' }).click();
+  a.on('dialog', (d) => void d.accept());
+  await a.getByRole('button', { name: 'Leave' }).click();
+  for (const page of [host, b]) await expect(page.locator('#received .item')).toHaveCount(0);
 });
 
 test('a locked group lets nobody new in, but members can come back', async ({ browser }) => {

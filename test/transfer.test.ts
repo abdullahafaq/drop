@@ -23,12 +23,13 @@ const pick = (path: string, data: Bytes): Picked => ({ path, file: new File([dat
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 1); });
 
 /** Two devices joined by a wire that can lose messages, with a store in memory. */
-function devices(o: { lose?: () => boolean; full?: boolean; slow?: boolean; bend?: (b: Bytes) => Bytes; shelf?: Shelf } = {}) {
+function devices(o: { lose?: () => boolean; full?: boolean; slow?: boolean; bend?: (b: Bytes) => Bytes; shelf?: Shelf; own?: (uid: string) => boolean } = {}) {
   const lose = o.lose ?? (() => false);
   const done: InBundle[] = [];
   const parts = new Map<number, Bytes[]>();
   const reply = (m: StoreReply) => { void Promise.resolve().then(() => inbox.stored(m)); };
   const inbox: Inbox = new Inbox({
+    ...(o.own && { own: o.own }),
     store: {
       write(id, at, data) {
         if (o.full) { reply({ t: 'failed', id, full: true }); return; }
@@ -202,7 +203,51 @@ describe('files', () => {
     expect([...inbox.bundles.values()].map((b) => b.info.name)).toEqual(['a']);
     outbox.forget();
     await outbox.resync();
-    await until(() => inbox.bundles.size === 3);
+    await until(() => inbox.bundles.size === 2);
+    await settle();
+    // The one that's here already is known again instead of being listed twice, and the sender hears that it arrived.
+    expect([...inbox.bundles.values()].map((b) => b.files[0]!.state)).toEqual(['verified', 'offered']);
+    expect(inbox.notes.size).toBe(1);
+    await until(() => [...outbox.bundles.values()][0]!.files[0]!.saved);
+  });
+
+  test('are passed on to somebody else, even when they were asked for before they arrived', async () => {
+    const data = noise(300_000, 7);
+    const a = devices();
+    a.outbox.add('IMG.jpg', false, [pick('IMG.jpg', data)]);
+    await until(() => a.inbox.bundles.size === 1);
+    const theirs = [...a.inbox.bundles.values()][0]!;
+    const shelf = new Shelf();
+    const b = devices({ shelf });
+    const mine = shelf.carry(theirs, 'Sara');
+    b.outbox.put(mine);
+    await until(() => b.inbox.bundles.size === 1);
+    const got = [...b.inbox.bundles.values()][0]!;
+    expect(got.info).toMatchObject({ from: 'Sara', uid: theirs.info.uid });
+    b.inbox.download(got.info.id);
+    await settle();
+    expect(got.files[0]!.state).toBe('receiving');
+    a.inbox.download(theirs.info.id);
+    await until(() => a.done.length === 1);
+    shelf.arrived(mine.files[0]!, theirs.files[0]!.blob!, theirs.files[0]!.sha256!);
+    await until(() => b.done.length === 1);
+    expect(got.files[0]!.sha256).toBe(sha(data));
+  });
+
+  test('that this device sent itself aren\'t taken back', async () => {
+    const { inbox, outbox } = devices({ own: () => true });
+    outbox.add('a', false, [pick('a', noise(10))]);
+    outbox.say('hello');
+    for (let i = 0; i < 20; i++) await settle();
+    expect(inbox.bundles.size + inbox.notes.size).toBe(0);
+  });
+
+  test('come with a preview, before anybody downloads them', async () => {
+    const { inbox, outbox } = devices();
+    const bundle = outbox.add('a.jpg', false, [pick('a.jpg', noise(10))]);
+    bundle.files[0]!.preview = '/9j/4AAQ';
+    void outbox.show(bundle.files[0]!.info.id);
+    await until(() => [...inbox.bundles.values()][0]?.files[0]?.preview === '/9j/4AAQ');
   });
 });
 

@@ -37,7 +37,7 @@
     <section class="hero" aria-labelledby="title">
       <div class="intro">
         <h1 id="title">Drop it once. Everyone&nbsp;gets&nbsp;it.</h1>
-        <p>Open a room, share one link, and send to up to 8 people at the same time. Encrypted, full quality, no account.</p>
+        <p>Open a room, share one link, and send to up to 8 people at the same time. Whatever anyone adds, everyone gets. Encrypted, full quality, no account.</p>
       </div>
 
       <div class="shell">
@@ -74,7 +74,7 @@
             <!-- part: add -->
           <p class="as" id="as" hidden><label for="name">You're shown as</label><input id="name" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done"></p>
 
-          <section class="list" aria-labelledby="received-title"><header><h2 id="received-title">Sent to you</h2><div class="list__tools"><button class="quiet" type="button" id="clear-received" hidden>Clear finished</button><label class="switch"><input type="checkbox" id="auto" role="switch" autocomplete="off">Auto-download</label><button class="button button--small" type="button" id="all" hidden><i data-icon="download"></i>Download all</button></div></header><ol id="received"></ol></section>
+          <section class="list" aria-labelledby="received-title"><header><h2 id="received-title">Sent to you</h2><div class="list__tools"><button class="quiet" type="button" id="clear-received" hidden>Clear finished</button><label class="switch"><input type="checkbox" id="auto" role="switch" autocomplete="off">Auto-download</label><button class="button button--small button--main" type="button" id="keep" hidden><i data-icon="image"></i><span id="keep-label">Save all to Photos</span></button><button class="button button--small" type="button" id="all" hidden><i data-icon="download"></i>Download all</button></div></header><ol id="received"></ol></section>
           <section class="list" aria-labelledby="sent-title"><header><h2 id="sent-title">From you</h2></header><ol id="sent"></ol></section>
         </div>
       </div>
@@ -89,11 +89,11 @@
           <p>Each one has its own keys. Files go straight to people where their network allows, and pass through our server sealed where it doesn't.</p>
         </article>
         <article class="card"><h3>You decide who's in</h3><p>See who has joined, lock the room when everyone is there, or remove somebody. Only you can close it.</p></article>
-        <article class="card"><h3>People can send things back</h3><p>What they add goes to you and nobody else. Guests don't see each other's files or names.</p></article>
+        <article class="card"><h3>Everyone can add things</h3><p>Photos, files and text from anybody show up for the whole group, with the name of whoever added them. Your device passes them on, sealed again for each person.</p></article>
         <div class="card card--wide card--list">
-          <details name="more"><summary>Does it take longer with more people?<i data-icon="chevron"></i></summary><p>Yes. Your device sends every person their own copy, so 1 GB for five people means uploading 5 GB. On the same Wi-Fi that's usually quick.</p></details>
+          <details name="more"><summary>Does it take longer with more people?<i data-icon="chevron"></i></summary><p>Yes. Your device sends every person their own copy, so 1 GB for five people means uploading 5 GB. That goes for what others add as well. On the same Wi-Fi that's usually quick.</p></details>
           <details name="more"><summary>Can somebody join later?<i data-icon="chevron"></i></summary><p>Yes, for up to 12 hours while your page is open. They get everything you've added so far, unless you've removed it or locked the room.</p></details>
-          <details name="more"><summary>What if somebody leaves or loses their connection?<i data-icon="chevron"></i></summary><p>Nobody else notices. If they come back, their transfer carries on. If you close your page, everybody's transfers stop.</p></details>
+          <details name="more"><summary>What if somebody leaves or loses their connection?<i data-icon="chevron"></i></summary><p>Nobody else notices. If they come back, their transfer carries on. What they added stays available, once your device has it. If you close your page, everybody's transfers stop.</p></details>
           <details name="more" id="privacy"><summary>What does the server know?<i data-icon="chevron"></i></summary><p>How many devices are in the room, their network addresses while they are, and how much encrypted data it passed on. It never sees files, names or text, and it deletes the room afterwards. When you connect directly, your device and the other person's can see each other's network address.</p></details>
           <details name="more"><summary>How big can files be?<i data-icon="chevron"></i></summary><p>There's no fixed limit on a direct connection. Through our server, one room can send about 2 GB in total, shared by everyone in it.</p></details>
         </div>

@@ -57,4 +57,9 @@ export const TRANSFER = {
   personLength: 40,
   pathLength: 1_024,
   maxFileSize: 2 ** 44,
+  /** Names something for good, so a device that was offered it before knows it again. */
+  uidLength: 32,
+  /** Small pictures sent along with an offer: how many of one bundle, and how big one may be, in bytes. */
+  previews: 60,
+  previewBytes: 30_000,
 } as const;

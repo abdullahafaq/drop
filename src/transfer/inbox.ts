@@ -6,9 +6,9 @@ import type { BundleInfo, Chunk, FileInfo, Message } from './protocol.ts';
 
 export type InState = 'offered' | 'queued' | 'receiving' | 'paused' | 'checking' | 'verified' | 'failed';
 export type Problem = 'mismatch' | 'gone' | 'full';
-export interface InFile { info: FileInfo; state: InState; at: number; written: number; sha256: string | null; blob: Blob | null }
+export interface InFile { info: FileInfo; state: InState; at: number; written: number; sha256: string | null; blob: Blob | null; preview: string | null }
 export interface InBundle { info: BundleInfo; files: InFile[]; at: number; problem: Problem | null; unsaved?: boolean }
-export interface InNote { id: number; text: string; at: number }
+export interface InNote { id: number; text: string; at: number; uid: string; from?: string }
 
 /** `key` is the file's name in the store: a fresh one for every try, so leftovers of an earlier one can't mix in. */
 interface Active { file: InFile; key: number; turn: number; confirmed: number; expected: string | null }
@@ -31,9 +31,13 @@ export class Inbox {
   readonly #changed: () => void;
   readonly #complete: (bundle: InBundle) => void;
 
-  /** Inboxes that share a store also share where `key`s come from. */
-  constructor(o: { key?: () => number; store: Storage; send: (message: Message) => unknown; changed: () => void; complete: (bundle: InBundle) => void }) {
+  readonly #own: (uid: string) => boolean;
+
+  /** Inboxes that share a store also share where `key`s come from. `own` knows what this device sent itself, which
+   *  can come back in a group after the host reloaded. */
+  constructor(o: { key?: () => number; own?: (uid: string) => boolean; store: Storage; send: (message: Message) => unknown; changed: () => void; complete: (bundle: InBundle) => void }) {
     this.#store = o.store; this.#send = o.send; this.#changed = o.changed; this.#complete = o.complete;
+    this.#own = o.own ?? (() => false);
     this.#freshKey = o.key ?? (() => ++this.#lastKey);
   }
 
@@ -105,7 +109,10 @@ export class Inbox {
   #archive<T extends InBundle | InNote>(map: Map<number, T>, id: number, item: T) {
     map.delete(id);
     const old = --this.#archived;
-    if ('info' in item) item.info = { ...item.info, id: old }; else item.id = old;
+    if ('info' in item) {
+      item.info = { ...item.info, id: old };
+      for (const f of item.files) f.info = { ...f.info, bundle: old };
+    } else item.id = old;
     map.set(old, item);
   }
 
@@ -122,7 +129,8 @@ export class Inbox {
       case 'chunk': this.#chunk(m); return;
       case 'offer': this.#offer(m.bundle, m.files); break;
       case 'withdraw': this.#withdraw(m.bundle); break;
-      case 'note': if (!this.notes.has(m.id) && this.notes.size < TRANSFER.bundles) this.notes.set(m.id, { id: m.id, text: m.text, at: Date.now() }); break;
+      case 'note': this.#note(m); break;
+      case 'preview': { const f = this.#files.get(m.id); if (f) f.preview ??= m.data; break; }
       case 'gone': { const a = this.#active.get(m.id); if (a) this.#fail(a.file, 'gone'); break; }
       case 'done': {
         const a = this.#active.get(m.id);
@@ -165,22 +173,45 @@ export class Inbox {
     this.#changed();
   }
 
+  #note({ id, text, uid, from }: Extract<Message, { t: 'note' }>) {
+    if (this.notes.has(id) || (uid && this.#own(uid))) return;
+    const known = uid ? [...this.notes.values()].find((n) => n.id < 0 && n.uid === uid && n.text === text) : undefined;
+    if (known) { this.notes.delete(known.id); known.id = id; this.notes.set(id, known); return; }
+    if (this.notes.size < TRANSFER.bundles) this.notes.set(id, { id, text, at: Date.now(), uid, ...(from !== undefined && { from }) });
+  }
+  /** Something received before that is offered again, because whoever passes it on had to start over. */
+  #known({ uid, count, size }: BundleInfo): InBundle | undefined {
+    return uid ? [...this.bundles.values()].find(({ info }) => info.id < 0 && info.uid === uid && info.count === count && info.size === size) : undefined;
+  }
   #offer(info: BundleInfo, files: FileInfo[]) {
+    if (info.uid && this.#own(info.uid)) return;
     let bundle = this.bundles.get(info.id);
+    if (bundle) { if (bundle.info.from !== info.from) bundle.info = info; } else if ((bundle = this.#known(info))) {
+      this.bundles.delete(bundle.info.id);
+      bundle.info = info;
+      this.bundles.set(info.id, bundle);
+    }
+    const have: number[] = [];
     if (!bundle) {
       if (this.bundles.size >= TRANSFER.bundles) return;
       this.bundles.set(info.id, bundle = { info, files: [], at: Date.now(), problem: null });
     }
     for (const f of files) {
-      if (this.#files.has(f.id) || bundle.files.length >= bundle.info.count) continue;
-      const file: InFile = { info: f, state: 'offered', at: 0, written: 0, sha256: null, blob: null };
+      if (this.#files.has(f.id)) continue;
+      const old = bundle.files.find((x) => x.info.bundle < 0 && x.info.path === f.path && x.info.size === f.size);
+      if (old) { old.info = f; this.#files.set(f.id, old); have.push(f.id); continue; }
+      if (bundle.files.length >= bundle.info.count) continue;
+      const file: InFile = { info: f, state: 'offered', at: 0, written: 0, sha256: null, blob: null, preview: null };
       this.#files.set(f.id, file);
       bundle.files.push(file);
     }
+    if (have.length) this.#send({ t: 'have', ids: have });
   }
-  #withdraw(id: number) {
+  /** Takes something off the list, whether it has arrived or not. */
+  drop(id: number): void { this.#withdraw(id, true); this.#changed(); }
+  #withdraw(id: number, always = false) {
     const bundle = this.bundles.get(id);
-    if (!bundle || bundle.files.every((f) => f.state === 'verified')) return;
+    if (!bundle || (!always && bundle.files.every((f) => f.state === 'verified'))) return;
     this.#queue = this.#queue.filter((f) => f.info.bundle !== id);
     for (const file of bundle.files) { this.#reset(file, 'failed'); this.#files.delete(file.info.id); }
     this.bundles.delete(id);

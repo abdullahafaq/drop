@@ -5,6 +5,8 @@ export function bytes(n: number): string {
   if (unit === 0) return n === 1 ? '1 byte' : `${n} bytes`;
   return `${n >= 100 ? Math.round(n) : Number(n.toFixed(1))} ${UNITS[unit]}`;
 }
+/** Several files in one row, a folder or not. */
+export const many = (b: { info: { folder: boolean; count: number } }): boolean => b.info.folder || b.info.count > 1;
 export const count = (n: number, one: string): string => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
 
 export function timeLeft(seconds: number): string {
