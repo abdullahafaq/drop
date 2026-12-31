@@ -2,10 +2,9 @@
 import type { OutBundle } from '../transfer/outbox.ts';
 import type { ShelfBundle } from '../transfer/shelf.ts';
 import { button, h, setText } from './dom.ts';
-import { bytes, count, Speed } from './format.ts';
+import { bytes, count, many, Speed } from './format.ts';
 import { icon } from './icons.ts';
-import { picture } from './picture.ts';
-import { contents, frame, iconFor, inside } from './rows.ts';
+import { contents, frame, iconFor, inside, thumbs } from './rows.ts';
 import type { Row } from './rows.ts';
 
 const isPhone = (name: string) => /phone|ipad/i.test(name);
@@ -51,13 +50,14 @@ export function sharedRow(bundle: ShelfBundle, o: { people: () => Progress[]; en
   actions.append(arrived, remove);
   const list = h('ul');
   const who = h('details', { class: 'proof inside who' }, h('summary', {}, icon('people'), 'See who has it', icon('chevron')), list);
-  element.append(...bundle.info.folder ? [inside(bundle).element] : [], who);
-  if (!bundle.info.folder) void picture(tile, bundle.info.name, bundle.files[0]?.file);
+  const small = thumbs(bundle, tile);
+  element.append(...[small.strip, many(bundle) ? inside(bundle).element : null, who].filter((e) => e !== null));
   const speed = new Speed();
   let listed = '';
   return {
     element,
     update() {
+      small.update();
       const people = o.people();
       const each = people.map(progressOf);
       const have = each.filter((e) => e.has).length;
@@ -73,7 +73,7 @@ export function sharedRow(bundle: ShelfBundle, o: { people: () => Progress[]; en
       remove.hidden = o.ended();
       who.hidden = !people.length;
       const got = everyone ? 'everyone has it' : `${have} of ${people.length} have it`;
-      setText(note, bundle.files.some((f) => f.file.size !== f.info.size) || each.some((e) => e.words === 'couldn\'t get it') ? 'Couldn\'t be read. Was it moved or changed?'
+      setText(note, bundle.files.some((f) => f.file && f.file.size !== f.info.size) || each.some((e) => e.words === 'couldn\'t get it') ? 'Couldn\'t be read. Was it moved or changed?'
         : !people.length ? `${contents(bundle)}, ${o.ended() ? 'not shared any more' : 'ready for whoever joins'}`
         : moving ? `${got}, sending to ${count(moving, 'person').replace('persons', 'people')}${rate > 0 ? `, ${bytes(rate)}/s` : ''}`
         : `${contents(bundle)}, ${got}`);

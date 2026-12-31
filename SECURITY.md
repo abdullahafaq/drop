@@ -13,14 +13,14 @@ Please use [private vulnerability reporting](https://github.com/abdullahafaq/dro
 | Guessing the short code | One guess per attempt, and three wrong tries switch the code off. Someone who also knew which room to try would have about a 1 in 53,000 chance. Groups allow five wrong tries, about 1 in 32,000. The link's secret has 128 bits. |
 | Not trusting any of this | Under "End-to-end encrypted" both pages show six digits made from the key. If they're the same, nobody is in between. |
 | Strangers disturbing a room | Without the secret, someone who guesses a room's name can only take a place for up to 20 seconds (in a group, one of the 8). They can't end the room. |
-| Others in a group | Every guest has a separate key exchange with the host and separate keys. The server only connects guests to the host, never to each other, and one guest's keys can't open what's meant for another. |
+| Others in a group | Every guest has a separate key exchange with the host and separate keys. The server only connects guests to the host, never to each other, and one guest's keys can't open what's sent to another. What a guest adds is meant for the whole group: the host's device opens it, checks it, and seals it again for each of the others. |
 | Changed, repeated or reordered messages | Each direction on each route has its own key and a counter that only goes up. |
 | Damaged files | The receiver hashes what it wrote and compares it with the sender's SHA-256. A file that differs is deleted. |
 | Hostile names and contents | Paths are cleaned, text is only ever shown as text, and files are always saved as plain data, never opened on this site. |
 
 ## What it doesn't
 
-- **Whoever has the link or code can be the second device, or join the group.** Send it only to the people it's for, over a channel you trust. In a group you can see who joined, lock the room and remove somebody. Names are whatever people typed; compare the six digits if it matters who somebody is.
+- **Whoever has the link or code can be the second device, or join the group.** Send it only to the people it's for, over a channel you trust. In a group you can see who joined, lock the room and remove somebody. **The host's device can read, and could change, everything that's added to a group,** so join groups of people you trust. Names are whatever people typed, as passed on by the host; compare the six digits if it matters who somebody is.
 - **You trust the site's code.** A server that served changed JavaScript could break any web app's encryption. The code here is what's deployed, and you can host your own copy.
 - **The other person sees your network address** when you connect directly, as with any direct connection. The server sees both addresses. It doesn't store them.
 - **The server can tell** when devices are connected, how many are in a group, and how much sealed data it passes on.

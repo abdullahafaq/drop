@@ -3,7 +3,7 @@ import { TRANSFER } from '../shared/config.ts';
 import { batches, encodeChunk } from './protocol.ts';
 import type { BundleInfo, FileInfo, Message, Want } from './protocol.ts';
 import { Shelf } from './shelf.ts';
-import type { Picked, Print, ShelfBundle, ShelfNote } from './shelf.ts';
+import type { Picked, Print, ShelfBundle, ShelfFile, ShelfNote } from './shelf.ts';
 export type { Picked } from './shelf.ts';
 
 /** The connection, as far as sending goes. */
@@ -15,9 +15,11 @@ export interface Wire {
   readonly window: number;
 }
 
-export interface OutFile { info: FileInfo; file: File; print: Print; confirmed: number; saved: boolean; readonly sha256: string | null; failed: boolean }
+export interface OutFile { info: FileInfo; source: ShelfFile; print: Print; readonly preview: string | null; confirmed: number; saved: boolean; readonly sha256: string | null; failed: boolean }
 export interface OutBundle { info: BundleInfo; files: OutFile[]; at: number }
 export type OutNote = ShelfNote;
+
+const said = ({ id, text, uid, from }: OutNote): Message => ({ t: 'note', id, text, uid, ...(from !== undefined && { from }) });
 
 interface Stream extends Want { at: number; confirmed: number; wake: (() => void) | null }
 
@@ -38,12 +40,14 @@ export class Outbox {
   /** Whether the other device is asking for any of these files right now. */
   wanted(bundle: OutBundle): boolean { return bundle.files.some((f) => this.#streams.has(f.info.id)); }
 
-  add(name: string, folder: boolean, picked: Picked[]): OutBundle {
-    return this.put(this.#shelf.bundle(name, folder, picked));
+  add(name: string, folder: boolean, picked: Picked[]): ShelfBundle {
+    const shelved = this.#shelf.bundle(name, folder, picked);
+    this.put(shelved);
+    return shelved;
   }
   /** Offers something from the shelf. */
   put({ info, files: shelved, at }: ShelfBundle): OutBundle {
-    const files = shelved.map((f): OutFile => ({ ...f, confirmed: 0, saved: false, failed: false, get sha256() { return f.print.sha256; } }));
+    const files = shelved.map((f): OutFile => ({ info: f.info, source: f, print: f.print, confirmed: 0, saved: false, failed: false, get sha256() { return f.print.sha256; }, get preview() { return f.preview; } }));
     const bundle: OutBundle = { info, files, at };
     this.bundles.set(info.id, bundle);
     for (const f of files) this.#files.set(f.info.id, f);
@@ -54,12 +58,17 @@ export class Outbox {
   say(text: string): void { this.tell(this.#shelf.note(text)); }
   tell(note: OutNote): void {
     this.notes.set(note.id, note);
-    void this.#wire.send({ t: 'note', id: note.id, text: note.text });
+    void this.#wire.send(said(note));
     this.#changed();
   }
+  /** Said again after an interruption, or the other side would go on offering it. */
+  readonly #withdrawn = new Set<number>();
+  /** Asked for before they were here. */
+  readonly #awaited = new Set<number>();
   withdraw(id: number): void {
     for (const f of this.bundles.get(id)?.files ?? []) { this.#files.delete(f.info.id); this.#stop(f.info.id); }
     this.bundles.delete(id);
+    this.#withdrawn.add(id);
     void this.#wire.send({ t: 'withdraw', bundle: id });
     this.#changed();
   }
@@ -68,15 +77,23 @@ export class Outbox {
   forget(): void {
     for (const id of this.#streams.keys()) this.#stop(id);
     this.#version = -1;
+    this.#withdrawn.clear();
+    this.#awaited.clear();
     for (const f of this.#files.values()) { f.confirmed = 0; f.saved = false; }
   }
   /** Says everything again after messages may have been lost. Repeats do no harm. */
   async resync(): Promise<void> {
-    for (const note of this.notes.values()) await this.#wire.send({ t: 'note', id: note.id, text: note.text });
+    for (const bundle of this.#withdrawn) await this.#wire.send({ t: 'withdraw', bundle });
+    for (const note of this.notes.values()) await this.#wire.send(said(note));
     for (const bundle of this.bundles.values()) await this.#offer(bundle);
   }
-  async #offer({ info, files }: OutBundle) {
+  /** Says again what a bundle is, after its `from` changed. */
+  rename(id: number): void { const b = this.bundles.get(id); if (b) void this.#offer(b, false); }
+  /** Sends a file's preview, once there is one. */
+  async show(id: number): Promise<void> { const data = this.#files.get(id)?.preview; if (data) await this.#wire.send({ t: 'preview', id, data }); }
+  async #offer({ info, files }: OutBundle, previews = true) {
     for (const batch of batches(files.map((f) => f.info))) if (!(await this.#wire.send({ t: 'offer', bundle: info, files: batch }))) return;
+    if (previews) for (const f of files.slice(0, TRANSFER.previews)) await this.show(f.info.id);
   }
 
   hear(m: Message): void {
@@ -104,12 +121,20 @@ export class Outbox {
     this.#stop(want.id);
     const f = this.#files.get(want.id);
     if (!f) { void this.#wire.send({ t: 'gone', id: want.id }); return; }
+    const { file } = f.source;
+    if (!file) {
+      void this.#wire.send({ t: 'later', id: want.id, turn: want.turn });
+      if (this.#awaited.has(want.id)) return;
+      this.#awaited.add(want.id);
+      void f.source.later.then(() => { if (this.#awaited.delete(want.id) && this.#files.has(want.id)) void this.#wire.send({ t: 'here', id: want.id }); });
+      return;
+    }
     // Nobody can have more than was sent, and the hash has to see every byte in order.
     const from = Math.min(want.from, f.print.at);
     const stream: Stream = { ...want, at: from, confirmed: from, wake: null };
     this.#streams.set(want.id, stream);
     f.failed = false;
-    void this.#pump(f, stream).catch(() => {
+    void this.#pump(f, file, stream).catch(() => {
       if (this.#streams.get(want.id) !== stream) return;
       this.#stop(want.id);
       f.failed = true;
@@ -118,14 +143,14 @@ export class Outbox {
     });
   }
 
-  async #pump(f: OutFile, s: Stream) {
+  async #pump(f: OutFile, file: Blob, s: Stream) {
     const { id, size } = f.info;
     const live = () => this.#streams.get(id) === s;
-    if (f.file.size !== size) throw new Error('changed');
+    if (file.size !== size) throw new Error('changed');
     while (s.at < size) {
       if (!(await this.#wire.clear()) || !live()) return;
       // A read fails if the file was changed or deleted since it was picked.
-      const block = new Uint8Array(await f.file.slice(s.at, Math.min(size, s.at + TRANSFER.chunk * TRANSFER.chunksPerRead)).arrayBuffer());
+      const block = new Uint8Array(await file.slice(s.at, Math.min(size, s.at + TRANSFER.chunk * TRANSFER.chunksPerRead)).arrayBuffer());
       if (!block.length) throw new Error('changed');
       if (!live()) return;
       f.print.add(s.at, block);

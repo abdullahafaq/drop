@@ -1,5 +1,7 @@
 // Turns whatever somebody chose, dropped or pasted into bundles: single files, and folders kept together.
 import { TRANSFER } from '../shared/config.ts';
+import { count } from './format.ts';
+import { kindOf } from './icons.ts';
 import type { Picked } from '../transfer/outbox.ts';
 
 export interface Pick { name: string; folder: boolean; files: Picked[] }
@@ -22,7 +24,7 @@ export function fromFiles(list: Iterable<File>): Pick[] {
 
 function group(folders: Map<string, Picked[]>, loose: Picked[]): Pick[] {
   const picks: Pick[] = [...folders].map(([name, files]) => ({ name, folder: true, files }));
-  if (loose.length > LOOSE) picks.push({ name: `${loose.length} files`, folder: true, files: loose });
+  if (loose.length > LOOSE) picks.push({ name: nameFor(loose), folder: false, files: loose });
   else for (const p of loose) picks.push({ name: p.path, folder: false, files: [p] });
   // A huge folder is split, so one message never has to describe more than the other side accepts.
   return picks.flatMap((p) => {
@@ -32,6 +34,13 @@ function group(folders: Map<string, Picked[]>, loose: Picked[]): Pick[] {
       files: p.files.slice(i * TRANSFER.filesPerBundle, (i + 1) * TRANSFER.filesPerBundle),
     }));
   });
+}
+
+/** "8 photos" says more than "8 files". */
+export function nameFor(files: { path: string }[]): string {
+  const kinds = new Set(files.map((f) => kindOf(f.path)));
+  const only = kinds.size === 1 ? [...kinds][0] : undefined;
+  return count(files.length, only === 'image' ? 'photo' : only === 'film' ? 'video' : 'file');
 }
 
 /** Must be called straight from the event: the browser empties the list right after it. */

@@ -52,13 +52,13 @@ WebRTC encrypts as well. Drop's own layer is on top, so both routes have the sam
 
 Messages are defined and checked in [`protocol.ts`](../src/transfer/protocol.ts).
 
-1. The sender **offers** names and sizes. A folder of more than 5,000 files is split into parts, and text of more than 10,000 characters is sent as a file. Nothing else is sent until the receiver asks.
+1. The sender **offers** names and sizes, with a random `uid` for each bundle and text. A folder of more than 5,000 files is split into parts, and text of more than 10,000 characters is sent as a file. For the first 60 photos in a bundle it also sends a **preview**, a JPEG of 192×192 pixels and at most 30 KB. Nothing else is sent until the receiver asks.
 2. The receiver says what it **wants**: up to four files at a time, each from a byte position and with a turn number. The list always replaces the previous one, so starting, pausing, cancelling and resuming are the same message.
 3. The sender reads the file in order, adds each block to its SHA-256, and sends **chunks** of 60 KB.
 4. A worker writes them to the browser's private storage and hashes what it writes. Every 512 KB the receiver reports what it **got**. The sender never has more than 16 MB (2 MB through the server) unconfirmed, so a slow disk slows the sender down.
 5. **Done** carries the sender's SHA-256. If the size and hash match, the file is saved and the receiver says it **has** it. If not, it's deleted.
 
-Several files are saved as one zip, which is put together in private storage rather than in memory.
+A folder is saved as one zip, which is put together in private storage rather than in memory. Up to 50 loose files are saved one by one.
 
 Only the host can end a room. A guest that disconnects asks the host with a sealed message, because the server can't tell whether a guest knows the secret.
 
@@ -75,5 +75,7 @@ The link is `https://drop.iabd.dev/group#BCDF.<22 characters>`. The room is open
 - **Leaving.** A guest says goodbye to the host with a sealed message, and the host frees its place. Only the host can end the room.
 - **Locking and removing.** `lock` makes the server refuse tokens it hasn't seen. Members keep theirs, so they can reload. Removing somebody also locks the room, because they still know the link.
 - **Short codes.** Five wrong tries switch the code off. Tries that aren't settled yet are held against the limit, and more people wait until there's room, so guessing in parallel gives nobody extra tries. Whoever paired with the short code is then given the link's secret, sealed, so they can come back after the code was switched off.
-- **Names.** Each side can say what to call it (`name`). It's sealed like everything else, cleaned on arrival, and only the host and that guest see it.
+- **Names.** Each side can say what to call it (`name`). It's sealed like everything else and cleaned on arrival. Others see it on what that person added.
 - **Files.** The host numbers and hashes each file once and offers it to everybody. Each guest asks for it and is sent it separately.
+- **Passing on.** What a guest offers, the host offers to all the others at once, with the same `uid` and the sender's name in `from`. It fetches the files itself, and starts sending each one as soon as it has arrived and its SHA-256 matched. Whoever asks earlier is told **later**, asks for something else meanwhile, and hears when it's **here**. There are no keys between guests: each step is an ordinary transfer with the keys of that pair, so the host's device sees everything. If the guest takes something back, or leaves or stays away for 90 seconds before the host has it, the host withdraws it. The host passes on up to 100 bundles and 100 texts for each guest.
+- **Starting over.** If the host's page is reloaded, guests offer their things again, and the host passes them on again. A page that has something with that `uid` and size already keeps it and says it **has** it. It ignores a `uid` of its own.

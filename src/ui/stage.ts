@@ -58,10 +58,11 @@ export function receive(o: { create: () => void; join: (typed: string) => boolea
 /** Leaves a gap in the middle, the way codes are read out. */
 const split = (boxes: HTMLElement[]) => [...boxes.slice(0, ROOM.nameLength), h('span', { class: 'cells__gap' }, '-'), ...boxes.slice(ROOM.nameLength)];
 
-export function waiting(o: { link: string; code: string | null; title?: string; hint?: string; share?: string; tries?: string }): HTMLElement {
+export function waiting(o: { link: string; code: string | null; title?: string; hint?: string; share?: string; tries?: string; /** What's waiting to be sent, so people see that it was added. */ ready?: string }): HTMLElement {
   const share = 'share' in navigator ? h('button', { type: 'button', class: 'button' }, icon('share'), 'Share') : null;
   share?.addEventListener('click', () => { navigator.share({ title: 'Drop', text: o.share ?? 'Open this to connect with me on Drop', url: o.link }).catch(() => { /* closed */ }); });
   return h('div', { class: 'stage__in invite' },
+    o.ready ? h('p', { class: 'ready' }, icon('check'), `${o.ready} ready to send`) : null,
     qr(o.link),
     h('div', { class: 'invite__text' },
       h('p', { class: 'stage__title' }, o.title ?? 'Open this on the other device'),

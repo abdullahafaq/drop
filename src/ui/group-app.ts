@@ -1,5 +1,5 @@
-// The group page: one person opens a room and sends to everybody in it. Guests send back to that person
-// only. Built from the same parts as the page for two devices (app.ts), which knows nothing of this one.
+// The group page: one person opens a room, and what anybody adds goes to everybody. Guests are connected to
+// that person only, whose device passes their things on (`#passOn`). Built from the same parts as the page for two devices (app.ts), which knows nothing of this one.
 import { RELAY, ROOM, TRANSFER } from '../shared/config.ts';
 import { randomLetters } from '../shared/signal.ts';
 import { token } from '../crypto/bytes.ts';
@@ -21,15 +21,16 @@ import type { ShelfBundle } from '../transfer/shelf.ts';
 import { DiskStore } from '../transfer/store.ts';
 import { stayAwake } from './awake.ts';
 import { chime } from './chime.ts';
-import { controls } from './controls.ts';
+import { controls, readyWords, showAdded } from './controls.ts';
 import { byId, h, setText } from './dom.ts';
 import { bytes, count } from './format.ts';
 import { personRow, sharedRow } from './group-rows.ts';
 import { icon } from './icons.ts';
+import { Keeper } from './keeper.ts';
 import type { Pick } from './pick.ts';
+import { makePreview, preparePreviews } from './picture.ts';
 import type { Pond } from './pond.ts';
 import { noteRow, receivedRow, Rows, sentRow } from './rows.ts';
-import { save, shareable } from './save.ts';
 import { changePage, dropSeat, keepSeat, readSeat } from './seat.ts';
 import { ENDINGS, message, receive, waiting } from './stage.ts';
 
@@ -60,12 +61,19 @@ export class GroupApp {
   #drawing = false;
   readonly #people = new Map<number, Person>();
   readonly #shelf = new Shelf();
-  readonly #unsaved = new Set<InBundle>();
+  /** For the host: what guests sent, and as what it's passed on. */
+  readonly #carried = new Map<InBundle, ShelfBundle>();
+  readonly #retold = new WeakSet<InNote>();
+  /** Taken back by whoever sent it, after this device had saved it. */
+  readonly #takenBack = new WeakSet<InBundle>();
+  /** What somebody at this device asked for. The host's fetches everything, so others can have it. */
+  readonly #asked = new WeakSet<InBundle>();
   /** Taken off the page with "Clear finished". */
   readonly #cleared = new WeakSet<object>();
   /** What auto-download has started once, so cancelling one doesn't start it again. */
   readonly #started = new WeakSet<InBundle>();
   readonly #store = new DiskStore((m) => { for (const p of this.#people.values()) p.inbox.stored(m); });
+  readonly #keeper = new Keeper((stream) => this.#store.collect(stream), () => this.#draw());
   #keys = 0;
   readonly #pond: Pond;
   readonly #here: Rows<Person>;
@@ -86,7 +94,7 @@ export class GroupApp {
       const host = this.#host;
       if (host) {
         const mine = host.outbox.bundles.get(bundle.info.id)!;
-        return sentRow(mine, { state: () => (this.#view === 'paired' ? 'connected' : this.#view === 'ended' ? 'ended' : 'waiting'), wanted: () => host.outbox.wanted(mine), withdraw });
+        return sentRow(mine, { passedOn: true, state: () => (this.#view === 'paired' ? 'connected' : this.#view === 'ended' ? 'ended' : 'waiting'), wanted: () => host.outbox.wanted(mine), withdraw });
       }
       return sharedRow(bundle, {
         withdraw, ended: () => this.#state === 'ended',
@@ -95,13 +103,13 @@ export class GroupApp {
     });
     this.#received = new Rows(byId('received'), (item) => {
       const p = [...this.#people.values()].find((x) => [...x.inbox.bundles.values(), ...x.inbox.notes.values()].some((i) => i === item))!;
-      const from = this.#host ? {} : { from: () => this.#label(p) };
-      if (!('files' in item)) return noteRow(item as InNote, true, from.from);
+      if (!('files' in item)) { const note = item as InNote; return noteRow(note, true, () => (this.#host && note.from) || this.#label(p)); }
       const b = item as InBundle;
       return receivedRow(b, {
-        ...from, connected: () => p.link?.phase === 'paired',
-        download: () => void this.#download(p, b), pause: () => p.inbox.pause(b.info.id), resume: () => p.inbox.resume(b.info.id), cancel: () => p.inbox.cancel(b.info.id), save: () => void this.#save(b),
-        share: 'canShare' in navigator && matchMedia('(pointer: coarse)').matches ? () => void this.#share(b) : null,
+        from: () => (this.#host && b.info.from) || this.#label(p), connected: () => p.link?.phase === 'paired' || b.files.every((f) => f.state === 'verified'), held: () => this.#held(b), shared: () => this.#carried.has(b),
+        download: () => { this.#keeper.tapped.add(b); this.#get(p, b); }, pause: () => p.inbox.pause(b.info.id), resume: () => p.inbox.resume(b.info.id), save: () => void this.#keeper.save(b), zip: () => void this.#keeper.zip(b),
+        // The others may still want it, so the host's device goes on fetching it.
+        cancel: () => { if (this.#carried.has(b)) this.#asked.delete(b); else p.inbox.cancel(b.info.id); this.#draw(); },
       });
     });
   }
@@ -148,8 +156,9 @@ export class GroupApp {
         get window() { return link()?.route === 'direct' ? TRANSFER.windowDirect : TRANSFER.windowRelay; },
       }, draw, this.#shelf),
       inbox: new Inbox({
-        key: () => ++this.#keys, store: this.#store, send: (m) => link()?.send(encode(m)), changed: draw,
-        complete: (b) => { this.#pond.splash(); this.#unsaved.add(b); void this.#save(b); },
+        key: () => ++this.#keys, store: this.#store, send: (m) => link()?.send(encode(m)), changed: () => { draw(); this.#passOnSoon(); },
+        own: (uid) => this.#mine.some((b) => b.info.uid === uid) || this.#said.some((n) => n.uid === uid),
+        complete: (b) => { if (this.#held(b)) return; this.#pond.splash(); this.#keeper.arrived(b, !person.inbox.busy); },
       }),
     };
     // Whoever joins later still gets everything.
@@ -162,7 +171,7 @@ export class GroupApp {
     return {
       phase: (phase) => {
         if (phase === 'paired') { this.#pond.splash(); this.#showNews(); } else if (!p.awaySince) { p.awaySince = Date.now(); setTimeout(() => this.#missing(p), GRACE + 100); }
-        if (phase === 'paired') p.awaySince = 0;
+        if (phase === 'paired') { p.awaySince = 0; this.#passOnSoon(); }
         this.#draw();
       },
       paired: () => { p.proven = true; p.outbox.forget(); p.inbox.forget(); },
@@ -170,7 +179,7 @@ export class GroupApp {
       route: (route) => { p.route = route; this.#draw(); },
       message: (plain) => {
         const m = decode(plain);
-        if (m.t === 'name') { p.name = m.name; this.#draw(); } else if (m.t === 'want' || m.t === 'got' || m.t === 'have') p.outbox.hear(m); else p.inbox.hear(m);
+        if (m.t === 'name') { p.name = m.name; this.#renamed(p); this.#draw(); } else if (m.t === 'withdraw' && this.#takeBack(p, m.bundle)) this.#draw(); else if (m.t === 'want' || m.t === 'got' || m.t === 'have') p.outbox.hear(m); else p.inbox.hear(m);
       },
       seat: (seat) => keepSeat('group', seat),
       // A guest's connection is the only one it has. The host hears about its guests from the group.
@@ -179,7 +188,7 @@ export class GroupApp {
   }
   /** Gone for longer than their place is kept. If they do come back, they ask for the rest again. */
   #missing(p: Person) {
-    if (p !== this.#host && p.awaySince && Date.now() - p.awaySince >= GRACE) p.outbox.forget();
+    if (p !== this.#host && p.awaySince && Date.now() - p.awaySince >= GRACE) { p.outbox.forget(); this.#passOnSoon(); }
     this.#draw();
   }
   #introduce(p: Person) { void p.link?.send(encode({ t: 'name', name: this.#name })); }
@@ -192,6 +201,7 @@ export class GroupApp {
   #remove(p: Person) {
     const id = [...this.#people].find(([, x]) => x === p)?.[0];
     if (id === undefined || !confirm(`Remove ${this.#label(p)}? The group is locked as well, because they still have the link.`)) return;
+    for (const [bundle, b] of p.inbox.bundles) if (this.#carried.has(b)) this.#takeBack(p, bundle);
     this.#group?.remove(id);
   }
 
@@ -248,8 +258,12 @@ export class GroupApp {
     for (const p of picks) if (p.files.length) {
       const bundle = this.#shelf.bundle(p.name, p.folder, p.files);
       for (const x of this.#people.values()) if (!x.gone) x.outbox.put(bundle);
+      void preparePreviews(bundle, (id) => { for (const x of this.#people.values()) if (!x.gone) void x.outbox.show(id); this.#draw(); });
     }
-    if (picks.length) { this.#pond.splash(); void this.#open(); this.#draw(); }
+    if (!picks.length) return;
+    this.#pond.splash();
+    void this.#open();
+    this.#added();
   }
   #say(text: string) {
     if (this.#state === 'ended') return;
@@ -257,36 +271,109 @@ export class GroupApp {
     const note = this.#shelf.note(text);
     for (const x of this.#people.values()) if (!x.gone) x.outbox.tell(note);
     void this.#open();
-    this.#draw();
+    this.#added();
   }
+  #added() { this.#draw(); if (this.#view === 'paired' || this.#view === 'away') showAdded(); }
   #withdraw(bundle: ShelfBundle) {
     this.#shelf.bundles.delete(bundle.info.id);
     for (const p of this.#people.values()) p.outbox.withdraw(bundle.info.id);
     this.#draw();
   }
+
+  // ---------------------------------------------------------------- passing on what guests send
+
+  /** Here for the others only, until somebody at this device wants it too. */
+  #held(b: InBundle): boolean { return this.#carried.has(b) && !this.#asked.has(b); }
+  #soon = false;
+  /** Not on every block that arrives. */
+  #passOnSoon() {
+    if (this.#soon || this.#seat?.role !== 'host') return;
+    this.#soon = true;
+    setTimeout(() => { this.#soon = false; this.#passOn(); }, 40);
+  }
+  /** Offers everybody else what a guest sent, fetches it, and hands it out as it arrives. Each step is sealed with
+   *  the keys of the person it's for, and the fingerprint is the one the sender gave. */
+  #passOn() {
+    const others = (p: Person) => [...this.#people.values()].filter((x) => x !== p && !x.gone);
+    const here = new Set<InBundle>();
+    for (const p of this.#people.values()) {
+      if (!p.proven) continue;
+      // Gone for good, as far as anybody can tell. What's only half here would keep the others waiting.
+      const lost = p.awaySince > 0 && Date.now() - p.awaySince >= GRACE;
+      for (const note of [...p.inbox.notes.values()].slice(0, TRANSFER.carried)) if (!this.#retold.has(note)) {
+        this.#retold.add(note);
+        const mine = this.#shelf.note(note.text, { uid: note.uid, from: this.#label(p) });
+        for (const x of others(p)) x.outbox.tell(mine);
+      }
+      for (const b of p.inbox.bundles.values()) {
+        here.add(b);
+        if (this.#takenBack.has(b)) continue;
+        let mine = this.#carried.get(b);
+        // Too big for this device, or it couldn't be read. "Try again" starts over.
+        if (b.problem) { if (mine) this.#recall(b); continue; }
+        if (lost && !b.files.every((f) => f.state === 'verified')) { if (mine) this.#recall(b); continue; }
+        if (!mine) {
+          if (b.files.length < b.info.count || [...p.inbox.bundles.values()].filter((x) => this.#carried.has(x)).length >= TRANSFER.carried) continue;
+          this.#carried.set(b, mine = this.#shelf.carry(b, this.#label(p)));
+          for (const x of others(p)) x.outbox.put(mine);
+          void this.#download(p, b);
+        }
+        for (const [i, f] of b.files.entries()) {
+          const out = mine.files[i];
+          if (!out) continue;
+          if (f.preview && !out.preview) { out.preview = f.preview; for (const x of others(p)) void x.outbox.show(out.info.id); }
+          if (f.state === 'verified' && f.blob && f.sha256 && !out.file) {
+            this.#shelf.arrived(out, f.blob, f.sha256);
+            // An iPhone can open photos that the sender's browser couldn't.
+            if (!f.preview && i < TRANSFER.previews) void makePreview(f.info.path, f.blob).then((made) => { if (made) { f.preview = made; this.#passOnSoon(); } });
+          }
+        }
+      }
+    }
+    // Its sender took it back, or left before all of it was here.
+    for (const b of this.#carried.keys()) if (!here.has(b)) this.#recall(b);
+    this.#draw();
+  }
+  #recall(b: InBundle) {
+    const mine = this.#carried.get(b);
+    this.#carried.delete(b);
+    if (mine) this.#withdraw(mine);
+  }
+  /** A guest stops offering something. Whoever has it keeps it. */
+  #takeBack(p: Person, id: number): boolean {
+    const b = p.inbox.bundles.get(id);
+    if (!b) return false;
+    if (!this.#held(b)) { this.#takenBack.add(b); this.#recall(b); return false; }
+    this.#recall(b);
+    p.inbox.drop(id);
+    return true;
+  }
+  /** What they sent carries their new name everywhere. */
+  #renamed(p: Person) {
+    for (const [b, mine] of this.#carried) if ([...p.inbox.bundles.values()].includes(b)) {
+      mine.info.from = this.#label(p);
+      for (const x of this.#people.values()) if (x !== p && !x.gone) x.outbox.rename(mine.info.id);
+    }
+  }
+  /** Somebody at this device wants it. */
+  #get(p: Person, b: InBundle) {
+    this.#asked.add(b);
+    if (b.files.every((f) => f.state === 'verified')) { this.#pond.splash(); this.#keeper.arrived(b, true); this.#draw(); } else void this.#download(p, b);
+  }
+
   readonly #asking = new Queue();
   /** One after another, so each sees the space the ones before it have claimed. */
   #download(p: Person, bundle: InBundle) { return this.#asking.run(() => this.#claim(p, bundle)); }
   async #claim(p: Person, bundle: InBundle) {
     const onDisk = await this.#store.ready;
+    // What's on its way already has its space.
+    const more = bundle.files.reduce((n, f) => n + (f.state === 'offered' || f.state === 'failed' ? f.info.size : 0), 0);
+    if (!bundle.files.some((f) => f.state === 'offered' || f.state === 'failed')) return;
     const spaces = [...this.#people.values()].map((x) => x.inbox.space);
     const sum = (of: 'held' | 'owed') => spaces.reduce((n, s) => n + s[of], 0);
     const room = onDisk ? (await DiskStore.room()) - sum('owed') : MEMORY_LIMIT - sum('held');
-    if (bundle.info.size > room) { bundle.problem = 'full'; this.#draw(); return; }
+    if (more > room) { bundle.problem = 'full'; this.#passOnSoon(); this.#draw(); return; }
     p.inbox.download(bundle.info.id);
-  }
-  async #save(bundle: InBundle) {
-    try {
-      await save(bundle, (stream) => this.#store.collect(stream));
-      this.#unsaved.delete(bundle);
-      bundle.unsaved = false;
-    } catch (error) { bundle.unsaved = true; console.error('Couldn\'t save.', error); }
-    this.#draw();
-  }
-  async #share(bundle: InBundle) {
-    const files = shareable(bundle);
-    if (!files) { void this.#save(bundle); return; }
-    await navigator.share({ files }).then(() => this.#unsaved.delete(bundle), () => { /* closed */ });
   }
 
   #controls() {
@@ -304,14 +391,23 @@ export class GroupApp {
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
     byId('auto').addEventListener('change', () => this.#draw());
     byId('clear-received').addEventListener('click', () => { for (const i of this.#gotten) if (this.#finished(i)) this.#cleared.add(i); this.#draw(); });
-    byId('all').addEventListener('click', () => { for (const [p, b] of this.#offered) void this.#download(p, b); });
+    byId('all').addEventListener('click', () => { this.#getAll(); });
     byId('end').addEventListener('click', () => this.#close());
     document.addEventListener('visibilitychange', () => { this.#drawing = false; this.#draw(); });
-    addEventListener('beforeunload', (e) => { if (this.#busy || this.#paused || this.#unsaved.size) e.preventDefault(); });
+    addEventListener('beforeunload', (e) => { if (this.#busy || this.#paused || this.#keeper.unsaved.size) e.preventDefault(); });
     addEventListener('pagehide', () => { this.#group?.leave(); this.#host?.link?.leave(); });
     addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
     // A link opened in this same tab starts afresh.
     addEventListener('hashchange', () => { if (readLink(location.hash)) location.reload(); });
+  }
+  #getAll() {
+    const offered = this.#offered;
+    // Photos that are here already go into one share menu, because a tap only opens one.
+    const here = offered.filter(([, b]) => b.files.every((f) => f.state === 'verified'));
+    for (const [p, b] of offered) if (!here.some(([, x]) => x === b)) { this.#keeper.tapped.add(b); this.#get(p, b); }
+    for (const [, b] of here) this.#asked.add(b);
+    this.#keeper.all(here.map(([, b]) => b));
+    this.#draw();
   }
   /** Whose transfers count. Somebody who closed their page halfway doesn't keep this one busy. */
   get #active(): Person[] { return this.#host ? [this.#host] : this.#members; }
@@ -339,7 +435,7 @@ export class GroupApp {
     byId('secure').hidden = !paired;
     if (!paired) { byId('security').hidden = true; byId('secure').setAttribute('aria-expanded', 'false'); }
     this.#drawSecurity(members);
-    if (byId<HTMLInputElement>('auto').checked) for (const [p, b] of this.#offered) if (!this.#started.has(b)) { this.#started.add(b); void this.#download(p, b); }
+    if (byId<HTMLInputElement>('auto').checked) for (const [p, b] of this.#offered) if (!this.#started.has(b)) { this.#started.add(b); this.#get(p, b); }
     byId('all').hidden = this.#offered.length < 2;
     setText(byId('end-label'), hosting ? 'Close room' : 'Leave');
     byId('end').hidden = !['waiting', 'pairing', 'paired', 'away'].includes(view);
@@ -349,13 +445,17 @@ export class GroupApp {
     byId<HTMLInputElement>('lock').checked = this.#group?.locked ?? false;
     this.#here.show(members);
     this.#drawStage(view, members);
+    this.#keeper.draw();
     this.#nameTab();
-    this.#sent.show([...this.#shelf.bundles.values(), ...this.#shelf.notes.values()].toSorted((a, b) => a.at - b.at));
+    this.#sent.show([...this.#mine, ...this.#said].toSorted((a, b) => a.at - b.at));
     const gotten = this.#gotten;
     this.#received.show(gotten);
     byId('clear-received').hidden = gotten.filter((i) => this.#finished(i)).length < CLEAR_FROM;
     stayAwake(this.#busy);
   }
+  /** On the shelf from this device, not passed on for others. */
+  get #mine() { return [...this.#shelf.bundles.values()].filter((b) => b.info.from === undefined); }
+  get #said() { return [...this.#shelf.notes.values()].filter((n) => n.from === undefined); }
   /** Oldest first. Something cleared comes back if it has to be sent again. */
   get #gotten(): (InBundle | InNote)[] {
     const all: (InBundle | InNote)[] = [];
@@ -363,12 +463,12 @@ export class GroupApp {
     return all.filter((i) => !this.#cleared.has(i) || !this.#finished(i)).toSorted((a, b) => a.at - b.at);
   }
   #finished(item: InBundle | InNote): boolean {
-    return !('files' in item) || (item.files.length === item.info.count && item.files.every((f) => f.state === 'verified') && !this.#unsaved.has(item));
+    return !('files' in item) || (!this.#held(item) && item.files.length === item.info.count && item.files.every((f) => f.state === 'verified') && !this.#keeper.unsaved.has(item));
   }
   /** What's offered to this device and hasn't been downloaded yet. */
   get #offered(): [Person, InBundle][] {
-    return [...this.#people.values()].filter((p) => p.link?.phase === 'paired' && !p.gone)
-      .flatMap((p) => [...p.inbox.bundles.values()].filter((b) => b.files.length === b.info.count && b.files.every((f) => f.state === 'offered')).map((b): [Person, InBundle] => [p, b]));
+    return [...this.#people.values()]
+      .flatMap((p) => [...p.inbox.bundles.values()].filter((b) => b.files.length === b.info.count && (this.#held(b) || (p.link?.phase === 'paired' && !p.gone && b.files.every((f) => f.state === 'offered')))).map((b): [Person, InBundle] => [p, b]));
   }
 
   #status(view: View): string {
@@ -392,7 +492,7 @@ export class GroupApp {
   #drawSecurity(members: Person[]) {
     const host = this.#host;
     setText(byId('key-title'), host ? `Only you and ${host.name} have the key` : 'Each person has their own key');
-    setText(byId('key-text'), host ? 'Everything is sealed with AES-256 before it leaves this device. Others in the group can\'t read it. To be sure nobody is in between, check that you both see the same number:' : 'Everything is sealed with AES-256 before it leaves this device. To be sure nobody is in between, check that each person sees the number next to their name:');
+    setText(byId('key-text'), host ? `Everything is sealed with AES-256 before it leaves this device. ${host.name}'s device passes it on to the others, sealed again for each of them. To be sure nobody is in between, check that you both see the same number:` : 'Everything is sealed with AES-256 before it leaves this device. To be sure nobody is in between, check that each person sees the number next to their name:');
     const list = members.filter((p) => p.link?.phase === 'paired').map((p) => [this.#label(p), (p.link?.compare ?? '').replace(/(...)(...)/, '$1 $2')] as const);
     if (this.#numbers !== JSON.stringify(list)) {
       this.#numbers = JSON.stringify(list);
@@ -410,14 +510,15 @@ export class GroupApp {
     const spent = members.some((p) => p.link?.spent && p.route === 'relay');
     const code = this.#group?.codeWorks ?? true;
     const locked = this.#group?.locked ?? false;
-    const empty = !this.#gotten.length && !this.#shelf.bundles.size && !this.#shelf.notes.size;
+    const empty = !this.#gotten.length && !this.#mine.length && !this.#said.length;
     const full = members.length >= ROOM.groupGuests;
-    const key = JSON.stringify([view, this.#ending, spent, code, locked, empty, full, host?.name]);
+    const ready = view === 'waiting' ? readyWords(this.#mine, this.#said.length) : '';
+    const key = JSON.stringify([ready, view, this.#ending, spent, code, locked, empty, full, host?.name]);
     if (key === this.#shown) return;
     this.#shown = key;
     const invite = () => (seat?.role === 'host' ? waiting({
       link: linkFor(location.origin, seat.room, seat.link, '/group'), code: code ? codeFor(seat.room, seat.code) : null, tries: String(ROOM.groupCodeTries),
-      title: 'Share this with everyone', hint: 'People can scan it with their camera, or open the link.', share: 'Join my group on Drop',
+      ready, title: 'Share this with everyone', hint: 'People can scan it with their camera, or open the link.', share: 'Join my group on Drop',
     }) : null);
     const make = (): (HTMLElement | null)[] => {
       switch (view) {
@@ -430,7 +531,7 @@ export class GroupApp {
         case 'ended': return [message(this.#ending === 'ended' ? 'unplug' : 'warning', ENDINGS[this.#ending][0], this.#ending === 'wrong' ? 'Check it with the person who gave it to you, and try again.' : ENDINGS[this.#ending][1], { label: 'Start again', act: () => location.assign('/group') })];
         case 'paired': return [
           spent ? message('warning', 'Some networks are blocking a direct connection', `Our server only passes on ${bytes(RELAY.maxBytes)} for each room. Use the same Wi-Fi, or try another network.`) : null,
-          host ? (empty && !spent ? message('check', 'You\'re in', `What ${host.name} adds will show up here. What you add goes only to them.`) : null)
+          host ? (empty && !spent ? message('check', 'You\'re in', `What anybody adds shows up here, and everyone gets what you add.`) : null)
             : locked || full ? null : h('details', { class: 'more' }, h('summary', {}, icon('people'), 'Invite more people', icon('chevron')), invite()),
         ];
       }

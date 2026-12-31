@@ -15,10 +15,11 @@ Send files, folders and text straight to another device. Open [drop.iabd.dev](ht
 ## What you can do
 
 - **Send** files, whole folders and text, both ways. Pick them, drop them, or paste anywhere on the page.
-- **Look inside a folder** before you download it. It arrives as a zip.
+- **Look inside a folder** before you download it. It arrives as a zip; loose files arrive one by one.
+- **Save photos and videos to your phone's photo library.** On an iPhone that's one tap in the share menu, because a website can't do it by itself. A zip is there if you want one.
 - **Pause and resume** a download, or fetch everything at once.
 - **Switch on auto-download** when both devices are yours. It's off until you do.
-- **Open links** you were sent with one click, and tell photos apart by their previews.
+- **Open links** you were sent with one click, and tell photos apart by their previews before you download them.
 - **Check the connection:** both devices show the same six digits, and you can see which way your files travel.
 - **Do something else meanwhile.** The tab shows the progress, and a soft sound tells you when it's done.
 - **Install it** like an app, from your browser's menu.
@@ -29,14 +30,15 @@ Open [drop.iabd.dev/group](https://drop.iabd.dev/group), add your files, and sha
 
 - See who's in, and who has each file.
 - Lock the room when everyone is there, or remove somebody. Only you can close it.
-- People can send things back to you. They don't see each other's files or names.
-- Each person has their own keys and their own connection to you, so your device uploads one copy for each of them.
+- Everybody can add things, and everybody gets them, with the name of whoever added them.
+- Each person has their own keys and their own connection to you. Your device passes on what the others add, so it can read all of it, needs room for it, and uploads one copy for each person.
 
 ## Limits
 
 - Both pages have to be open at the same time.
 - A link joins two devices (a group link up to 8 people and you) and lasts up to 12 hours.
-- Photo previews are for JPG, PNG, WebP, GIF and AVIF files up to 40 MB.
+- Photo previews are for JPG, PNG, WebP, GIF and AVIF files up to 40 MB, and for HEIC where a device in the chain can open it (Apple's can).
+- iPhones turn HEIC photos into JPG when you pick them from Photos on a website. Pick them from Files to send the original.
 - Received files need free space in the browser's private storage before they're saved. Where a browser has none (some private windows), they're held in memory, up to 1 GB.
 - Without a direct connection, one link can send about 2 GB through the server. A group shares that.
 - As with every web app, you trust the site to serve the code that's published here. [SECURITY.md](SECURITY.md) says more.
