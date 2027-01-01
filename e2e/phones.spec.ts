@@ -79,7 +79,7 @@ test('an iPhone saves photos through one share menu, never as a zip', async ({ b
   await expect.poll(() => b!.evaluate(() => window.shared.map((s) => s.length))).toEqual([7]);
   expect(await b!.evaluate(() => window.shared[0]!.every((f) => f.type === 'image/jpeg' && f.size > 500))).toBe(true);
   // The host's phone has them already, so one tap is enough there too.
-  await host.getByRole('button', { name: 'Save to Photos: 7 photos' }).click();
+  await host.getByRole('button', { name: 'Save all 7 to Photos: 7 photos' }).click();
   await expect.poll(() => host.evaluate(() => window.shared.map((s) => s.length))).toEqual([7]);
   expect(files).toEqual([]);
   const zip = b!.waitForEvent('download');
@@ -91,7 +91,8 @@ test('photos that arrive by themselves wait for one button', async ({ browser })
   const { host, guests: [a] } = await group(browser, ['iPhone 13']);
   const files = downloads(a!);
   await a!.locator('#files').setInputFiles(await photos(a!, ['mine.jpg']));
-  await host.locator('#files').setInputFiles(await photos(host, numbered(3)));
+  // One by one: picked together they'd be one row.
+  for (const photo of await photos(host, numbered(3))) await host.locator('#files').setInputFiles(photo);
   await expect(a!.locator('#received .item')).toHaveCount(3);
   await a!.getByRole('switch', { name: 'Auto-download' }).evaluate((e: HTMLInputElement) => { e.checked = true; e.dispatchEvent(new Event('change')); });
   const all = a!.getByRole('button', { name: 'Save all 3 to Photos' });
@@ -110,9 +111,27 @@ test('Android gets photos one by one, for its gallery', async ({ browser }) => {
   await expect(host.getByText('6 photos ready to send')).toBeVisible();
   const guest = await phone(browser, await linkOf(host), 'Pixel 7');
   const files = downloads(guest);
-  await guest.getByRole('button', { name: 'Save to Photos: 6 photos' }).click({ timeout: 20_000 });
+  await guest.getByRole('button', { name: 'Save all 6 to Photos: 6 photos' }).click({ timeout: 20_000 });
   await expect.poll(() => files.toSorted()).toEqual(numbered(6));
   expect(await guest.evaluate(() => window.shared)).toEqual([]);
+});
+
+test('a few photos picked together are saved with one button, and other files stay apart', async ({ browser }) => {
+  const { host, guests: [a] } = await group(browser, ['Pixel 7']);
+  await host.locator('#files').setInputFiles([...await photos(host, numbered(3)), { name: 'ticket.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') }]);
+  await expect(a!.locator('#received .item')).toHaveCount(2);
+  await expect(a!.locator('#received .strip canvas')).toHaveCount(3);
+  const files = downloads(a!);
+  await a!.getByRole('button', { name: 'Save all 3 to Photos: 3 photos' }).click();
+  await expect.poll(() => files.toSorted()).toEqual(numbered(3));
+  await expect(a!.getByText('look in your gallery under Downloads')).toBeVisible();
+  expect(await a!.evaluate(() => window.shared)).toEqual([]);
+  // Several rows of photos have one button too.
+  await host.locator('#files').setInputFiles(await photos(host, ['x.jpg', 'y.jpg']));
+  await host.locator('#files').setInputFiles(await photos(host, ['z.jpg']));
+  await a!.getByRole('button', { name: 'Download: ticket.pdf' }).click();
+  await a!.getByRole('button', { name: 'Save all 3 to Photos', exact: true }).click();
+  await expect.poll(() => files.toSorted()).toEqual([...numbered(3), 'ticket.pdf', 'x.jpg', 'y.jpg', 'z.jpg']);
 });
 
 test('nothing sticks out on a small phone, with everything opened', async ({ browser }) => {

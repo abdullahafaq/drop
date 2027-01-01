@@ -253,7 +253,8 @@ test('a link that was sent can be opened, and nothing else can', async ({ browse
 test('auto-download is off until it\'s switched on, and finished things can be cleared', async ({ browser }) => {
   const { host, guest } = await pair(browser);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-  await host.locator('#files').setInputFiles([file('photo.png', png), file('fake.png', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))]);
+  // One by one: picked together they'd be one row.
+  for (const f of [file('photo.png', png), file('fake.png', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))]) await host.locator('#files').setInputFiles(f);
   await expect(guest.getByRole('button', { name: 'Download: photo.png' })).toBeVisible();
   await expect(guest.locator('.proof:not([hidden])')).toHaveCount(0);
   const saved: string[] = [];

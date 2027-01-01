@@ -5,7 +5,7 @@ import { Queue } from '../crypto/seal.ts';
 import type { ShelfBundle } from '../transfer/shelf.ts';
 import { h } from './dom.ts';
 
-/** Only plain pictures: an SVG is a page that can do things. HEIC opens on Apple devices only. */
+/** Only plain pictures: an SVG is a page that can do things. Only Apple's browsers open HEIC by themselves. */
 const KINDS = /\.(jpe?g|png|webp|gif|avif|hei[cf])$/i;
 /** Opening a picture takes far more memory than its file, so huge ones keep their icon. */
 const LARGEST = 40e6;
@@ -56,9 +56,14 @@ export function isPreview(b: Uint8Array): boolean {
   }
   return false;
 }
+const isHeic = async (file: Blob) => String.fromCharCode(...new Uint8Array(await file.slice(4, 8).arrayBuffer())) === 'ftyp';
 async function small(file: Blob): Promise<HTMLCanvasElement> {
   let late = false;
-  const opening = createImageBitmap(file);
+  const opening = createImageBitmap(file).catch(async (error: unknown) => {
+    if (!await isHeic(file)) throw error;
+    const { openHeic } = await import('./heic.ts');
+    return (await openHeic(file)).transferToImageBitmap();
+  });
   void opening.then((image) => { if (late) image.close(); }, () => { /* handled below */ });
   const image = await Promise.race([opening, new Promise<never>((_, reject) => { setTimeout(() => { late = true; reject(new Error('too slow')); }, PATIENCE); })]);
   try { return shrink(image); } finally { image.close(); }

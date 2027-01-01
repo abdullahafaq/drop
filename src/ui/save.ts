@@ -32,6 +32,8 @@ export function wayOf(bundle: InBundle): Way {
   if (!first || !('canShare' in navigator) || !bundle.files.every((f) => Object.hasOwn(TYPES, endingOf(f.info.path)))) return 'download';
   return navigator.canShare({ files: [asFile(first)] }) ? (photos ? 'photos' : 'share') : 'download';
 }
+/** What a button that saves it says: where it goes, and that it's all of them. */
+export const saveWords = (bundle: InBundle): string => (bundle.info.count > 1 ? `Save all ${bundle.info.count} to Photos` : 'Save to Photos');
 /** Whether saving needs the share menu, so it can't happen by itself. */
 export const needsTap = (bundle: InBundle): boolean => ['photos', 'share'].includes(wayOf(bundle));
 

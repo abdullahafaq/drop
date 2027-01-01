@@ -445,7 +445,7 @@ export class GroupApp {
     byId<HTMLInputElement>('lock').checked = this.#group?.locked ?? false;
     this.#here.show(members);
     this.#drawStage(view, members);
-    this.#keeper.draw();
+    this.#keeper.draw(this.#offered.map(([, b]) => b));
     this.#nameTab();
     this.#sent.show([...this.#mine, ...this.#said].toSorted((a, b) => a.at - b.at));
     const gotten = this.#gotten;
@@ -522,7 +522,7 @@ export class GroupApp {
     }) : null);
     const make = (): (HTMLElement | null)[] => {
       switch (view) {
-        case 'idle': return [receive({ create: () => void this.#open(), join: (typed) => { const found = readTyped(typed); if (found) this.#join(found); return !!found; }, or: 'or open a room of your own', open: 'Open a room' })];
+        case 'idle': return [receive({ create: () => void this.#open(), scanned: (invite) => this.#join(invite), join: (typed) => { const found = readTyped(typed); if (found) this.#join(found); return !!found; }, or: 'or open a room of your own', open: 'Open a room' })];
         case 'opening': case 'connecting': case 'pairing': return [h('div', { class: 'stage__in' }, h('span', { class: 'orb' }), h('p', { class: 'stage__title' }, view === 'opening' ? 'Opening your room' : 'Connecting'))];
         case 'waiting':
           if (host) return [message('clock', 'Waiting for the host', 'Their page isn\'t open right now. This connects by itself when it\'s back.')];

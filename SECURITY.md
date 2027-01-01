@@ -23,6 +23,7 @@ Please use [private vulnerability reporting](https://github.com/abdullahafaq/dro
 - **Whoever has the link or code can be the second device, or join the group.** Send it only to the people it's for, over a channel you trust. In a group you can see who joined, lock the room and remove somebody. **The host's device can read, and could change, everything that's added to a group,** so join groups of people you trust. Names are whatever people typed, as passed on by the host; compare the six digits if it matters who somebody is.
 - **You trust the site's code.** A server that served changed JavaScript could break any web app's encryption. The code here is what's deployed, and you can host your own copy.
 - **The other person sees your network address** when you connect directly, as with any direct connection. The server sees both addresses. It doesn't store them.
+- **The camera** is only used while you scan a QR code. The pictures are read on your device and never kept or sent.
 - **The server can tell** when devices are connected, how many are in a group, and how much sealed data it passes on.
 - **Drop doesn't scan files.** Treat them like any other file from that person.
 - Received files wait in the browser's private storage. They're deleted the next time Drop is opened after the tab was closed.
