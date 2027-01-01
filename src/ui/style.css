@@ -179,6 +179,11 @@ textarea::placeholder { color: var(--soft); }
 .code .cell { width: clamp(1.6rem, 3.6vw, 1.95rem); border-radius: 0.55rem; font-size: 1.0625rem; }
 .code .cells__gap { width: 0.6rem; }
 
+.scan { position: relative; width: min(100%, 21rem); aspect-ratio: 1; margin: 0.5rem 0; border-radius: 1.35rem; overflow: hidden; background: #000; }
+.scan video { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* Only the corners of a frame. */
+.scan__frame { position: absolute; inset: 14%; border: 3px solid #fff; border-radius: 1.25rem; mask: linear-gradient(#000 0 0) 0 0, linear-gradient(#000 0 0) 100% 0, linear-gradient(#000 0 0) 0 100%, linear-gradient(#000 0 0) 100% 100%; mask-size: 2.5rem 2.5rem; mask-repeat: no-repeat; }
+
 .invite { grid-template-columns: 13.5rem 1fr; justify-items: start; align-items: center; gap: clamp(1.25rem, 4vw, 2rem); padding: 0.5rem 0.25rem; text-align: left; }
 .qr { width: 100%; padding: 1.05rem; border: 1px solid var(--line); border-radius: 1.35rem; background: #fff; }
 .qr svg { display: block; width: 100%; fill: #15161a; }

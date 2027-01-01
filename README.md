@@ -15,8 +15,9 @@ Send files, folders and text straight to another device. Open [drop.iabd.dev](ht
 ## What you can do
 
 - **Send** files, whole folders and text, both ways. Pick them, drop them, or paste anywhere on the page.
+- **Connect** by link, by typing eight letters, or by scanning the QR code with the camera.
 - **Look inside a folder** before you download it. It arrives as a zip; loose files arrive one by one.
-- **Save photos and videos to your phone's photo library.** On an iPhone that's one tap in the share menu, because a website can't do it by itself. A zip is there if you want one.
+- **Save photos and videos to your phone's photo library.** On an iPhone that goes through the share menu, because a website can't do it by itself. On Android they're in the gallery under Downloads. A zip is there if you want one.
 - **Pause and resume** a download, or fetch everything at once.
 - **Switch on auto-download** when both devices are yours. It's off until you do.
 - **Open links** you were sent with one click, and tell photos apart by their previews before you download them.
@@ -37,7 +38,7 @@ Open [drop.iabd.dev/group](https://drop.iabd.dev/group), add your files, and sha
 
 - Both pages have to be open at the same time.
 - A link joins two devices (a group link up to 8 people and you) and lasts up to 12 hours.
-- Photo previews are for JPG, PNG, WebP, GIF and AVIF files up to 40 MB, and for HEIC where a device in the chain can open it (Apple's can).
+- Photo previews are for JPG, PNG, WebP, GIF, AVIF and HEIC files up to 40 MB. HEIC needs Safari, or a browser that can decode H.265 (Chrome can on Macs and most phones).
 - iPhones turn HEIC photos into JPG when you pick them from Photos on a website. Pick them from Files to send the original.
 - Received files need free space in the browser's private storage before they're saved. Where a browser has none (some private windows), they're held in memory, up to 1 GB.
 - Without a direct connection, one link can send about 2 GB through the server. A group shares that.

@@ -12,6 +12,7 @@ import { Shelf } from '../src/transfer/shelf.ts';
 import { SharedGuesses } from '../src/net/group.ts';
 import type { StoreReply } from '../src/transfer/store.ts';
 import { isPreview } from '../src/ui/picture.ts';
+import { openHeic } from '../src/ui/heic.ts';
 
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 const noise = (length: number, seed = 1): Bytes => {
@@ -380,4 +381,14 @@ test('a preview that claims to be huge isn\'t opened', () => {
   expect(isPreview(jpeg(192, 65_535))).toBe(false);
   expect(isPreview(Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 0))).toBe(false);
   expect(isPreview(new Uint8Array(40))).toBe(false);
+});
+
+test('a broken HEIC is refused, not read past its end', async () => {
+  const box = (type: string, ...parts: Uint8Array[]) => { const body = Buffer.concat(parts); const head = Buffer.alloc(8); head.writeUInt32BE(8 + body.length); head.write(type, 4, 'latin1'); return Buffer.concat([head, body]); };
+  const four = Buffer.alloc(4);
+  const long = Buffer.concat([Buffer.from([0xff, 0xff, 0xff, 0xff]), Buffer.from('meta')]);
+  const cases = [new Uint8Array(0), noise(5_000), long, box('ftyp', Buffer.from('heic')), box('meta', four),
+    // Says it has sixty thousand pieces, and has none.
+    box('meta', four, box('pitm', four, Buffer.from([0, 1])), box('iinf', four, Buffer.from([0, 0])), box('iloc', four, Buffer.from([0x44, 0x40, 0xff, 0xff])))];
+  for (const bytes of cases) await expect(openHeic(new Blob([new Uint8Array(bytes)]))).rejects.toThrow();
 });

@@ -7,7 +7,7 @@ import { icon, kindOf } from './icons.ts';
 import type { IconName } from './icons.ts';
 import { bytes, count, many, Speed, timeLeft } from './format.ts';
 import { makePreview, paint } from './picture.ts';
-import { unshared, wayOf, zippable } from './save.ts';
+import { saveWords, unshared, wayOf, zippable } from './save.ts';
 
 /** Longer lists than this are cut short on the page. */
 const LISTED = 500;
@@ -199,7 +199,7 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; pause: 
       get.hidden = verified || moving || paused;
       get.disabled = !o.connected() || bundle.files.length < bundle.info.count;
       const to = way();
-      say(get, bundle.problem ? 'Try again' : to === 'gallery' || (to === 'photos' && states.size === 1 && states.has('verified')) ? 'Save to Photos' : 'Download');
+      say(get, bundle.problem ? 'Try again' : to === 'gallery' || (to === 'photos' && states.size === 1 && states.has('verified')) ? saveWords(bundle) : 'Download');
       pause.hidden = !moving || (o.shared?.() ?? false);
       resume.hidden = !paused;
       resume.disabled = !o.connected();
@@ -208,7 +208,7 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; pause: 
       const left = unshared([bundle]);
       const tap = verified && (to === 'photos' || to === 'share');
       keep.hidden = !tap || !left;
-      say(keep, left < bundle.info.count ? `Save the other ${left}` : to === 'photos' ? 'Save to Photos' : 'Save to phone');
+      say(keep, left < bundle.info.count ? `Save the other ${left}` : to === 'photos' ? saveWords(bundle) : 'Save to phone');
       save.hidden = !verified || !keep.hidden;
       zip.hidden = !verified || !zippable(bundle);
       small.update();
@@ -217,7 +217,7 @@ export function receivedRow(bundle: InBundle, o: { download: () => void; pause: 
       progress.hidden = !moving && !paused;
       progress.value = bundle.info.size ? at / bundle.info.size : 0;
       const from = o.from ? `From ${o.from()}, ` : '';
-      setText(note, bundle.unsaved ? 'Couldn\'t be saved. Is there enough free space?' : verified ? from + contents(bundle) : bundle.problem ? PROBLEMS[bundle.problem] : moving ? moved(at, bundle.info.size, rate) : paused ? `${moved(at, bundle.info.size, 0)}, paused` : from + contents(bundle));
+      setText(note, bundle.unsaved ? 'Couldn\'t be saved. Is there enough free space?' : verified ? from + contents(bundle) + (to === 'gallery' && !bundle.unsaved ? '. Saved, look in your gallery under Downloads' : '') : bundle.problem ? PROBLEMS[bundle.problem] : moving ? moved(at, bundle.info.size, rate) : paused ? `${moved(at, bundle.info.size, 0)}, paused` : from + contents(bundle));
       check.show(verified);
     },
   };

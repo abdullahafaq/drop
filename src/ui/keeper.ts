@@ -54,8 +54,11 @@ export class Keeper {
     }
     this.#changed();
   }
-  /** One button for everything that waits. */
-  draw(): void {
+  /** One button for everything that waits, and one for everything that's offered. */
+  draw(offered: InBundle[]): void {
+    const gallery = offered.length > 0 && offered.every((b) => wayOf(b) === 'gallery');
+    setText(byId('all-label'), gallery ? `Save all ${offered.reduce((n, b) => n + b.info.count, 0)} to Photos` : 'Download all');
+    byId('all').classList.toggle('button--main', gallery);
     const photos = this.#photos;
     byId('keep').hidden = photos.length < 2;
     setText(byId('keep-label'), `Save all ${unshared(photos)} to Photos`);

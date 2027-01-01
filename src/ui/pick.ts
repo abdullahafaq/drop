@@ -24,8 +24,12 @@ export function fromFiles(list: Iterable<File>): Pick[] {
 
 function group(folders: Map<string, Picked[]>, loose: Picked[]): Pick[] {
   const picks: Pick[] = [...folders].map(([name, files]) => ({ name, folder: true, files }));
+  // Photos picked together stay together, so one button saves all of them.
+  const photos = loose.filter((f) => ['image', 'film'].includes(kindOf(f.path)));
+  const together = photos.length > 1 && loose.length <= LOOSE;
+  if (together) picks.push({ name: nameFor(photos), folder: false, files: photos });
   if (loose.length > LOOSE) picks.push({ name: nameFor(loose), folder: false, files: loose });
-  else for (const p of loose) picks.push({ name: p.path, folder: false, files: [p] });
+  else for (const p of together ? loose.filter((f) => !photos.includes(f)) : loose) picks.push({ name: p.path, folder: false, files: [p] });
   // A huge folder is split, so one message never has to describe more than the other side accepts.
   return picks.flatMap((p) => {
     const parts = Math.ceil(p.files.length / TRANSFER.filesPerBundle);

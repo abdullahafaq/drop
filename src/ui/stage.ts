@@ -1,10 +1,12 @@
 // The other device's half before it's connected: making a link, typing a code, and what went wrong.
 import { encode } from 'uqr';
 import { ROOM } from '../shared/config.ts';
+import type { Invite } from '../crypto/invite.ts';
 import type { Ending } from '../net/link.ts';
 import { copyButton, h } from './dom.ts';
 import { icon } from './icons.ts';
 import type { IconName } from './icons.ts';
+import { canScan, scanner } from './scan.ts';
 
 export const ENDINGS: Record<Ending, [title: string, what: string]> = {
   'no-room': ['That link has expired', 'Ask for a new link or code. They last 12 hours, or 10 minutes after everyone has left.'],
@@ -23,7 +25,7 @@ export const ENDINGS: Record<Ending, [title: string, what: string]> = {
 };
 
 /** Eight boxes for a code, with one ordinary text field on top, so typing, pasting and screen readers just work. */
-export function receive(o: { create: () => void; join: (typed: string) => boolean; or?: string; open?: string }): HTMLElement {
+export function receive(o: { create: () => void; join: (typed: string) => boolean; scanned: (invite: Invite) => void; or?: string; open?: string }): HTMLElement {
   const length = ROOM.nameLength + ROOM.secretLength;
   const input = h('input', { id: 'code', class: 'cells__input', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, enterKeyHint: 'go', aria: { describedby: 'code-help' } });
   const boxes = Array.from({ length }, () => h('span', { class: 'cell' }));
@@ -50,10 +52,15 @@ export function receive(o: { create: () => void; join: (typed: string) => boolea
   paint();
   const create = h('button', { type: 'button', class: 'button', id: 'create' }, icon('link'), o.open ?? 'Create a link');
   create.addEventListener('click', o.create);
-  return h('div', { class: 'stage__in' },
+  const scan = canScan() ? h('button', { type: 'button', class: 'button button--main', id: 'scan' }, icon('scan'), 'Scan the QR code') : null;
+  const typed = h('div', { class: 'stage__in' },
     h('label', { class: 'stage__title', htmlFor: 'code' }, 'Enter the code'),
     h('div', { class: 'cells cells--in' }, ...split(boxes), input), help,
+    ...(scan ? [h('div', { class: 'or' }, h('span', {}, 'or')), scan] : []),
     h('div', { class: 'or' }, h('span', {}, o.or ?? 'or let them open yours')), create);
+  const place = h('div', {}, typed);
+  scan?.addEventListener('click', () => place.replaceChildren(scanner({ found: o.scanned, close: () => { place.replaceChildren(typed); scan.focus(); } })));
+  return place;
 }
 /** Leaves a gap in the middle, the way codes are read out. */
 const split = (boxes: HTMLElement[]) => [...boxes.slice(0, ROOM.nameLength), h('span', { class: 'cells__gap' }, '-'), ...boxes.slice(ROOM.nameLength)];

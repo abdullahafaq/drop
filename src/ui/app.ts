@@ -210,7 +210,7 @@ export class App {
     this.#nameTab();
     byId('end').hidden = !['waiting', 'pairing', 'paired', 'away'].includes(this.#view);
     this.#drawStage();
-    this.#keeper.draw();
+    this.#keeper.draw(this.#waitingBundles);
     for (const [id, items, rows] of [['clear-sent', this.#given, this.#sent], ['clear-received', this.#gotten, this.#received]] as const) {
       rows.show(items);
       byId(id).hidden = items.filter((i) => this.#finished(i)).length < CLEAR_FROM;
@@ -272,7 +272,7 @@ export class App {
     const stage = byId('stage');
     const make = (): HTMLElement | null => {
       switch (this.#view) {
-        case 'idle': return receive({ create: () => void this.#open(), join: (typed) => { const invite = readTyped(typed); if (invite) this.#join(invite); return !!invite; } });
+        case 'idle': return receive({ create: () => void this.#open(), scanned: (invite) => this.#join(invite), join: (typed) => { const invite = readTyped(typed); if (invite) this.#join(invite); return !!invite; } });
         case 'opening': case 'connecting': case 'pairing': return h('div', { class: 'stage__in' }, h('span', { class: 'orb' }), h('p', { class: 'stage__title' }, this.#view === 'opening' ? 'Making your link' : 'Connecting'));
         case 'waiting':
           if (seat?.role === 'host') return waiting({ link: linkFor(location.origin, seat.room, seat.link), code: code ? codeFor(seat.room, seat.code) : null, ready });
